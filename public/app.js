@@ -46,8 +46,7 @@ $("sair").onclick=async()=>{
 function jobRow(j,del){
   const d=el("details",{className:"job"});
   const lines=j.lines.map(([n,v])=>el("li",{},el("span",{textContent:n}),el("b",{textContent:money(v)})));
-  if(j.off)lines.push(el("li",{},el("span",{textContent:"Desconto "+j.discount+"%"}),el("b",{textContent:"-"+money(j.off)})));
-  d.append(el("summary",{},el("span",{},el("b",{textContent:j.mechanic||j.client||"Sem cliente"}),el("br"),el("small",{textContent:when(j.created_at)+(j.mechanic?" · "+(j.client||"Sem cliente"):"")})),el("b",{textContent:money(j.total)})),el("ul",{},...lines));
+  d.append(el("summary",{},el("span",{},...(j.mechanic?[el("b",{textContent:j.mechanic}),el("br"),el("small",{textContent:when(j.created_at)})]:[when(j.created_at)])),el("b",{textContent:money(j.total)})),el("ul",{},...lines));
   if(del)d.append(el("button",{type:"button",className:"btn",textContent:"Apagar serviço",onclick:()=>del(j)}));
   return d;
 }
@@ -62,7 +61,7 @@ Object.assign($("kitP"),KIT);Object.assign($("botP"),BOT);
 
 function text(){
   const c=calc(s);
-  return["**Orçamento Benny's**"+(s.cli.trim()?" - "+s.cli.trim():""),...c.lines.map(l=>"- "+l[0]+": "+money(l[1])),...(c.off?["Desconto "+s.desc+"%: -"+money(c.off)]:[]),"**Total: "+money(c.total)+"**"].join("\n");
+  return["**Benny's**",...c.lines.map(l=>"- "+l[0]+": "+money(l[1])),"**Total: "+money(c.total)+"**"].join("\n");
 }
 function draw(){
   document.querySelectorAll("[data-id]").forEach(b=>b.setAttribute("aria-pressed",s.sel[b.dataset.id]===+b.dataset.l));
@@ -70,8 +69,8 @@ function draw(){
   $("kit").setAttribute("aria-pressed",!!s.kit);
   $("kitO").textContent=money(s.kitP);$("botO").textContent=money(s.botP);$("botQ").textContent=s.bot;
   const c=calc(s);
-  $("lines").replaceChildren(...(c.lines.length?c.lines:[["Escolhe as peças para começar",null]]).concat(c.off?[["Desconto "+s.desc+"%",-c.off]]:[]).map(([n,v])=>
-    el("tr",{},el("td",{textContent:n}),el("td",{textContent:v===null?"":v<0?"-"+money(-v):money(v)}))));
+  $("lines").replaceChildren(...(c.lines.length?c.lines:[["Escolhe as peças para começar",null]]).map(([n,v])=>
+    el("tr",{},el("td",{textContent:n}),el("td",{textContent:v===null?"":money(v)}))));
   $("tot").textContent=$("tot2").textContent=money(c.total);
   $("save").textContent=c.tip?"O "+c.tip[0]+" fica "+money(c.tip[1])+" mais barato e inclui mais peças":c.saved>0?"Poupa "+money(c.saved)+" com o pacote full":"";
   $("txt").hidden=true;
@@ -79,7 +78,7 @@ function draw(){
   $("clear").textContent=undo?"Anular":"Limpar";
   try{localStorage.setItem("bennys-calc",JSON.stringify(s))}catch{}
 }
-function fields(){$("kitP").value=s.kitP;$("botP").value=s.botP;$("desc").value=s.desc||"";$("cli").value=s.cli}
+function fields(){$("kitP").value=s.kitP;$("botP").value=s.botP}
 function change(){undo=null;ref=null;$("msg").textContent="";draw()}
 function load(){try{s=clean(JSON.parse(localStorage.getItem("bennys-calc")))}catch{s=empty()}fields();draw()}
 
@@ -96,13 +95,10 @@ $("botMais").onclick=set(()=>s.bot=Math.min(99,s.bot+1));
 $("botMenos").onclick=set(()=>s.bot=Math.max(0,s.bot-1));
 $("kitP").oninput=set(e=>s.kitP=+e.target.value);
 $("botP").oninput=set(e=>s.botP=+e.target.value);
-$("desc").oninput=set(e=>s.desc=Math.min(100,Math.max(0,Math.round(+e.target.value||0))));
-$("desc").onchange=fields;
-$("cli").oninput=set(e=>s.cli=e.target.value);
 $("clear").onclick=()=>{if(busy)return;if(undo){s=undo;undo=null}else{undo=s;s=empty()}ref=null;$("msg").textContent="";fields();draw()};
 $("copy").onclick=async()=>{
   const t=text();
-  try{await navigator.clipboard.writeText(t);$("msg").textContent="Orçamento copiado. Cola no Discord."}
+  try{await navigator.clipboard.writeText(t);$("msg").textContent="Copiado. Cola no Discord."}
   catch{$("txt").value=t;$("txt").hidden=false;$("txt").select();$("msg").textContent="Copia o texto abaixo."}
 };
 $("reg").onclick=async()=>{

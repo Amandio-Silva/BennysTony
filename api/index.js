@@ -14,8 +14,8 @@ const SCHEMA=`begin;
 select pg_advisory_xact_lock(727274);
 create table if not exists mechanics(id serial primary key,name text not null,username text not null unique,pass text not null,active boolean not null default true,created_at timestamptz not null default now());
 create table if not exists sessions(token text primary key,mechanic_id int references mechanics(id) on delete cascade,admin_fp text,expires_at timestamptz not null);
-create table if not exists jobs(id serial primary key,ref uuid not null unique,mechanic_id int references mechanics(id),client text not null,lines jsonb not null,discount int not null,off bigint not null,total bigint not null,created_at timestamptz not null default now());
-alter table jobs alter column mechanic_id drop not null; -- vazio = serviço feito pelo admin
+create table if not exists jobs(id serial primary key,ref uuid not null unique,mechanic_id int references mechanics(id),lines jsonb not null,total bigint not null,created_at timestamptz not null default now());
+alter table jobs alter column mechanic_id drop not null,drop column if exists client,drop column if exists discount,drop column if exists off; -- vazio = serviço feito pelo admin
 create index if not exists jobs_mech on jobs(mechanic_id,created_at);
 create table if not exists attempts(key text not null,at timestamptz not null default now());
 create index if not exists attempts_key on attempts(key,at);
@@ -51,7 +51,7 @@ const date=v=>{if(!v)return null;const d=new Date(v);if(isNaN(d))throw new Err(4
 const password=v=>{if(typeof v!=="string"||v.length<8||v.length>200)throw new Err(400,"A password tem de ter pelo menos 8 caracteres.");return v};
 const username=v=>{const u=str(v,40).toLowerCase();if(!/^[a-z0-9._-]{3,30}$/.test(u))throw new Err(400,"O utilizador tem de ter 3 a 30 letras sem acentos, números, ponto, - ou _.");if(u===ADMIN_USER.trim().toLowerCase())throw new Err(409,"Esse utilizador já existe.");return u};
 
-const JOB="j.id,j.client,j.lines,j.discount,j.off,j.total,j.created_at";
+const JOB="j.id,j.lines,j.total,j.created_at";
 const R={
   async "GET me"(c){return{me:c.me&&{role:c.me.role,name:c.me.name}}},
   async "POST login"({b,req,res}){
@@ -90,8 +90,8 @@ const R={
     const s=clean(b.s),c=calc(s);
     if(!c.lines.length)throw new Err(400,"Escolhe pelo menos uma peça.");
     if(c.total!==b.total)throw new Err(409,"Os preços mudaram. Atualiza a página e confirma o total.");
-    await q("insert into jobs(ref,mechanic_id,client,lines,discount,off,total) values($1,$2,$3,$4,$5,$6,$7) on conflict(ref) do nothing",
-      [b.ref,me.id,s.cli.trim(),JSON.stringify(c.lines.map(l=>[l[0],l[1]])),s.desc,c.off,c.total]);
+    await q("insert into jobs(ref,mechanic_id,lines,total) values($1,$2,$3,$4) on conflict(ref) do nothing",
+      [b.ref,me.id,JSON.stringify(c.lines.map(l=>[l[0],l[1]])),c.total]);
     return{total:c.total};
   },
   async "GET mine"({me,p}){

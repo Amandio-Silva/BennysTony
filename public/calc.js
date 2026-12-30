@@ -22,7 +22,7 @@ export const PACKS=[
   {id:"fbli",n:"Full blindagem",v:1800000,k:["carro","pneus"]}
 ];
 export const ALL={id:"ftudo",n:"Full tudo",v:2500000,k:PACKS.flatMap(p=>p.k)};
-export const empty=()=>({sel:{},kit:0,kitP:KIT.max,bot:0,botP:BOT.max,desc:0,cli:""});
+export const empty=()=>({sel:{},kit:0,kitP:KIT.max,bot:0,botP:BOT.max});
 export const money=n=>"$"+String(n).replace(/\B(?=(\d{3})+$)/g,".");
 export const full=(s,k)=>k.every(id=>s.sel[id]===P[id].p.length);
 
@@ -36,8 +36,6 @@ export function clean(d){
   s.kitP=num(d.kitP,KIT,KIT.max);
   s.bot=num(d.bot,{min:0,max:99},0);
   s.botP=num(d.botP,BOT,BOT.max);
-  s.desc=num(d.desc,{min:0,max:100},0);
-  s.cli=typeof d.cli==="string"?d.cli.slice(0,60):"";
   return s;
 }
 export function calc(s){
@@ -54,6 +52,5 @@ export function calc(s){
   const saved=pieces-lines.reduce((a,l)=>a+l[1],0);
   if(s.kit)lines.push(["Kit de nitro",s.kitP]);
   if(s.bot)lines.push([s.bot+" × botija de nitro",s.bot*s.botP]);
-  const sub=lines.reduce((a,l)=>a+l[1],0),off=Math.round(sub*s.desc/100);
-  return{lines,tip,saved,sub,off,total:sub-off};
+  return{lines,tip,saved,total:lines.reduce((a,l)=>a+l[1],0)};
 }

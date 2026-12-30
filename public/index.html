@@ -39,20 +39,18 @@
 </div></section>
 <section><h2>Os meus serviços</h2><p class="filter"><span>Este mês: <b id="mtot"></b></span></p><div id="mjobs"></div></section>
 </div>
-<aside id="orcamento">
-<h2>Orçamento</h2>
-<label class="field">Cliente ou matrícula<input id="cli" maxlength="60" autocomplete="off"></label>
+<aside id="total">
+<h2>Total</h2>
 <table><tbody id="lines"></tbody></table>
-<label class="field">Desconto (%)<input id="desc" type="number" inputmode="numeric" min="0" max="100" step="1"></label>
-<div class="foot"><p class="total">Total <output id="tot"></output></p>
+<div class="foot"><p class="total"><output id="tot"></output></p>
 <p id="save"></p>
 <button type="button" class="go" id="reg">Registar serviço</button>
 <div class="act"><button type="button" id="copy">Copiar</button><button type="button" id="clear">Limpar</button></div>
 <p class="msg" id="msg" role="status"></p></div>
-<textarea id="txt" hidden readonly aria-label="Texto do orçamento"></textarea>
+<textarea id="txt" hidden readonly aria-label="Texto para copiar"></textarea>
 </aside>
 </div>
-<div id="bar"><output id="tot2"></output><a href="#orcamento">Ver orçamento</a></div>
+<div id="bar"><output id="tot2"></output><a href="#total">Ver total</a></div>
 </div>
 
 <div class="in" id="admin" hidden>
