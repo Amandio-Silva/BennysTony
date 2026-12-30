@@ -1,8 +1,9 @@
 import{LEVELS,ITEMS,KIT,BOT,P,PACKS,ALL,empty,money,full,clean,calc}from"./calc.js";
+import{car,paint}from"./car.js";
 const $=i=>document.getElementById(i);
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
 const plural=n=>n===1?"1 serviço":n+" serviços";
-const when=d=>new Date(d).toLocaleString("pt-PT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+const none=t=>el("p",{className:"none",textContent:t});
 
 async function api(r,body,params={}){
   let res,d;
@@ -14,79 +15,122 @@ async function api(r,body,params={}){
   if(res.status===401&&r!=="login")show(null,d.error);
   throw new Error(d.error||"Erro no servidor.");
 }
+let tt;
+function toast(t){$("toast").textContent=t;clearTimeout(tt);tt=setTimeout(()=>$("toast").textContent="",5000)}
+
+// Janela para confirmar ou preencher. run recebe os valores; se falhar, o erro aparece na janela.
+let run=null;
+function ask({title,text="",fields=[],ok,go}){
+  $("dt").textContent=title;$("dp").textContent=text;$("de").textContent="";$("dk").textContent=ok;
+  $("di").replaceChildren(...fields.map(([name,label,p])=>el("label",{},label,el("input",{name,required:true,autocomplete:"off",autocapitalize:"none",spellcheck:false,...p}))));
+  run=go;$("dlg").showModal();
+  if(!fields.length)$("dc").focus();
+}
+$("dc").onclick=()=>$("dlg").close();
+$("df").onsubmit=async e=>{
+  e.preventDefault();$("dk").disabled=true;
+  try{await run(Object.fromEntries(new FormData(e.target)));$("dlg").close()}catch(x){$("de").textContent=x.message}
+  $("dk").disabled=false;
+};
+
+/* ---------- Sessão e navegação ---------- */
+const VIEWS={admin:[["admin","Painel"],["calc","Calculadora"]],mec:[["calc","Calculadora"],["mine","Serviços"]]};
+$("lcar").innerHTML=car();$("car").innerHTML=car();
+paint($("lcar"),Object.fromEntries(Object.keys(P).map(k=>[k,k==="carro"||k==="ar"?0:4])),false);
 function show(me,msg=""){
-  $("wait").hidden=true;
-  $("login").hidden=!!me;$("who").hidden=!me;
-  $("nome").textContent=me?.name||"";
-  $("lmsg").textContent=msg;
-  if(!me)for(const i of["mechs","ajobs","mjobs"])$(i).replaceChildren();
-  $("troca").hidden=me?.role!=="admin";
-  view(!me?"":me.role==="admin"?"admin":"mec-view");
+  $("wait").hidden=true;$("login").hidden=!!me;$("app").hidden=!me;
+  $("lmsg").textContent=msg;$("nome").textContent=me?.name||"";
+  if($("dlg").open)$("dlg").close();
+  if(!me){for(const i of["mechs","ajobs","mjobs"])$(i).replaceChildren();return}
+  const v=VIEWS[me.role];
+  $("nav").replaceChildren(...v.map(([id,n])=>el("button",{type:"button",textContent:n,value:id,onclick:()=>view(id)})));
+  load();view(v[0][0]);
 }
 function view(v){
-  for(const i of["mec-view","admin"])$(i).hidden=i!==v;
-  $("sub").textContent=!v?"Oficina":v==="admin"?"Painel de admin":"Calculadora de preços";
-  $("troca").textContent=v==="admin"?"Calculadora":"Painel de admin";
-  if(v==="mec-view"){load();$("msg").textContent="";mine()}
+  for(const i of["calc","mine","admin"])$(i).hidden=i!==v;
+  for(const b of $("nav").children)b.value===v?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current");
+  scrollTo(0,0);
+  if(v==="mine")mine();
   if(v==="admin")refresh();
 }
-$("troca").onclick=()=>{if(!busy)view($("admin").hidden?"admin":"mec-view")};
-$("login").onsubmit=async e=>{
+$("lform").onsubmit=async e=>{
   e.preventDefault();
-  const b=e.submitter;if(b)b.disabled=true;
+  const b=e.target.querySelector("button");b.disabled=true;$("lmsg").textContent="";
   try{const{me}=await api("login",{user:$("lu").value,pass:$("lp").value});$("lp").value="";show(me)}
   catch(x){$("lmsg").textContent=x.message}
-  if(b)b.disabled=false;
+  b.disabled=false;
 };
 $("sair").onclick=async()=>{
-  try{await api("logout",{})}catch(x){alert(x.message);return}
+  try{await api("logout",{})}catch(x){return toast(x.message)}
   try{localStorage.removeItem("bennys-calc")}catch{}
   location.reload();
 };
-function jobRow(j,del){
-  const d=el("details",{className:"job"});
-  const lines=j.lines.map(([n,v])=>el("li",{},el("span",{textContent:n}),el("b",{textContent:money(v)})));
-  d.append(el("summary",{},el("span",{},...(j.mechanic?[el("b",{textContent:j.mechanic}),el("br"),el("small",{textContent:when(j.created_at)})]:[when(j.created_at)])),el("b",{textContent:money(j.total)})),el("ul",{},...lines));
-  if(del)d.append(el("button",{type:"button",className:"btn",textContent:"Apagar serviço",onclick:()=>del(j)}));
-  return d;
+
+/* ---------- Lista de serviços por dia ---------- */
+const day=d=>{
+  const a=new Date(d),b=new Date(),k=x=>x.toDateString(),y=new Date(b.getFullYear(),b.getMonth(),b.getDate()-1);
+  return k(a)===k(b)?"Hoje":k(a)===k(y)?"Ontem":a.toLocaleDateString("pt-PT",{weekday:"long",day:"numeric",month:"long",...(a.getFullYear()!==b.getFullYear()&&{year:"numeric"})});
+};
+const hour=d=>new Date(d).toLocaleTimeString("pt-PT",{hour:"2-digit",minute:"2-digit"});
+function list(box,jobs,del){
+  for(const j of jobs){
+    const t=day(j.created_at);
+    if(box.dataset.day!==t){box.append(el("p",{className:"day",textContent:t}));box.dataset.day=t}
+    const names=j.lines.map(l=>l[0]).join(", ");
+    const d=el("details",{className:"job"},
+      el("summary",{},el("b",{textContent:j.mechanic||names}),el("b",{className:"v",textContent:money(j.total)}),el("small",{textContent:j.mechanic?names:""}),el("small",{textContent:hour(j.created_at)})),
+      el("ul",{},...j.lines.map(([n,v])=>el("li",{},el("span",{textContent:n}),el("b",{textContent:money(v)})))));
+    d.append(del?el("button",{type:"button",className:"btn",textContent:"Apagar serviço",onclick:()=>del(j)}):el("br"));
+    box.append(d);
+  }
 }
-const none=t=>el("p",{className:"none",textContent:t});
+const wipe=box=>{box.replaceChildren();delete box.dataset.day};
+
+// O tamanho da letra ajusta-se ao número de algarismos.
+const big=(i,n)=>{const t=money(n);$(i).textContent=t;$(i).style.setProperty("--len",Math.max(8,t.length))};
 
 /* ---------- Calculadora ---------- */
 let s=empty(),undo=null,ref=null,busy=false;
 const row=([id,n,p])=>`<button type="button" class="row" data-id="${id}" data-l="1"><span>${n}</span><b>${money(p)}</b></button>`;
-for(const g in ITEMS)$(g).innerHTML=(LEVELS[g]||[]).map(([id,n,p])=>p.length<2?row([id,n,p[0]]):`<div class="lv" role="group" aria-label="${n}"><span>${n}</span><div class="seg" style="--n:${p.length}">${p.map((v,i)=>`<button type="button" data-id="${id}" data-l="${i+1}">Nível ${i+1}<b>${money(v)}</b></button>`).join("")}</div></div>`).join("")+ITEMS[g].map(row).join("");
+const BOX={car:"car-list"};
+for(const g in ITEMS)$(BOX[g]||g).innerHTML=(LEVELS[g]||[]).map(([id,n,p])=>p.length<2?row([id,n,p[0]]):`<div class="lv" role="group" aria-label="${n}"><span>${n}</span><div class="seg" style="--n:${p.length}">${p.map((v,i)=>`<button type="button" data-id="${id}" data-l="${i+1}"><small>Nível ${i+1}</small>${money(v)}</button>`).join("")}</div></div>`).join("")+ITEMS[g].map(row).join("");
 $("packs").innerHTML=[...PACKS,ALL].map(p=>`<button type="button" data-pack="${p.id}">${p.n}<b>${money(p.v)}</b></button>`).join("");
 Object.assign($("kitP"),KIT);Object.assign($("botP"),BOT);
 
-function text(){
-  const c=calc(s);
-  return["**Benny's**",...c.lines.map(l=>"- "+l[0]+": "+money(l[1])),"**Total: "+money(c.total)+"**"].join("\n");
-}
+const text=()=>{const c=calc(s);return["**Benny's**",...c.lines.map(l=>"- "+l[0]+": "+money(l[1])),"**Total: "+money(c.total)+"**"].join("\n")};
 function draw(){
-  document.querySelectorAll("[data-id]").forEach(b=>b.setAttribute("aria-pressed",s.sel[b.dataset.id]===+b.dataset.l));
+  document.querySelectorAll("[data-id]").forEach(b=>{
+    const now=s.sel[b.dataset.id]||0,l=+b.dataset.l;
+    b.setAttribute("aria-pressed",now===l);b.classList.toggle("under",l<now);
+  });
   for(const p of[...PACKS,ALL])document.querySelector(`[data-pack=${p.id}]`).setAttribute("aria-pressed",full(s,p.k));
+  paint($("car"),s.sel,s.kit);
   $("kit").setAttribute("aria-pressed",!!s.kit);
   $("kitO").textContent=money(s.kitP);$("botO").textContent=money(s.botP);$("botQ").textContent=s.bot;
   const c=calc(s);
-  $("lines").replaceChildren(...(c.lines.length?c.lines:[["Escolhe as peças para começar",null]]).map(([n,v])=>
-    el("tr",{},el("td",{textContent:n}),el("td",{textContent:v===null?"":money(v)}))));
+  $("lines").replaceChildren(...(c.lines.length?c.lines.map(([n,v])=>el("li",{},el("span",{textContent:n}),el("b",{textContent:money(v)}))):[el("li",{className:"hint",textContent:"Escolhe peças na lista ou toca no carro."})]));
   $("tot").textContent=$("tot2").textContent=money(c.total);
-  $("save").textContent=c.tip?"O "+c.tip[0]+" fica "+money(c.tip[1])+" mais barato e inclui mais peças":c.saved>0?"Poupa "+money(c.saved)+" com o pacote full":"";
+  $("save").textContent=c.tip?"O "+c.tip[0]+" fica "+money(c.tip[1])+" mais barato e inclui mais peças.":c.saved>0?"Poupa "+money(c.saved)+" com o pacote full.":"";
   $("txt").hidden=true;
-  $("reg").disabled=busy||!c.lines.length;
+  $("reg").disabled=$("reg2").disabled=busy||!c.lines.length;
+  $("reg").textContent=busy?"A registar…":"Registar serviço";
   $("clear").textContent=undo?"Anular":"Limpar";
   try{localStorage.setItem("bennys-calc",JSON.stringify(s))}catch{}
 }
 function fields(){$("kitP").value=s.kitP;$("botP").value=s.botP}
-function change(){undo=null;ref=null;$("msg").textContent="";draw()}
-function load(){try{s=clean(JSON.parse(localStorage.getItem("bennys-calc")))}catch{s=empty()}fields();draw()}
+function change(){undo=null;ref=null;draw()}
+function load(){try{s=clean(JSON.parse(localStorage.getItem("bennys-calc")))}catch{s=empty()}undo=ref=null;fields();draw()}
+function toggle(id,l){if(s.sel[id]===l)delete s.sel[id];else s.sel[id]=l}
 
 document.addEventListener("click",e=>{
-  const b=e.target.closest("[data-id],[data-pack]");
-  if(!b||busy)return;
-  if(b.dataset.id){const l=+b.dataset.l,id=b.dataset.id;if(s.sel[id]===l)delete s.sel[id];else s.sel[id]=l}
-  else{const p=[...PACKS,ALL].find(x=>x.id===b.dataset.pack),on=full(s,p.k);p.k.forEach(id=>{if(on)delete s.sel[id];else s.sel[id]=P[id].p.length})}
+  document.querySelectorAll(".menu[open]").forEach(m=>{if(!m.contains(e.target)||e.target.closest(".menu div"))m.open=false});
+  if(busy)return;
+  const b=e.target.closest("[data-id],[data-pack],#car [data-part]");
+  if(!b)return;
+  const{id,l,pack,part}=b.dataset;
+  if(id)toggle(id,+l);
+  else if(part)s.sel[part]?delete s.sel[part]:s.sel[part]=P[part].p.length;
+  else{const p=[...PACKS,ALL].find(x=>x.id===pack),on=full(s,p.k);p.k.forEach(i=>{if(on)delete s.sel[i];else s.sel[i]=P[i].p.length})}
   change();
 });
 const set=f=>e=>{if(busy)return fields();f(e);change()};
@@ -95,90 +139,81 @@ $("botMais").onclick=set(()=>s.bot=Math.min(99,s.bot+1));
 $("botMenos").onclick=set(()=>s.bot=Math.max(0,s.bot-1));
 $("kitP").oninput=set(e=>s.kitP=+e.target.value);
 $("botP").oninput=set(e=>s.botP=+e.target.value);
-$("clear").onclick=()=>{if(busy)return;if(undo){s=undo;undo=null}else{undo=s;s=empty()}ref=null;$("msg").textContent="";fields();draw()};
+$("clear").onclick=()=>{if(busy)return;if(undo){s=undo;undo=null}else{undo=s;s=empty()}ref=null;fields();draw()};
 $("copy").onclick=async()=>{
   const t=text();
-  try{await navigator.clipboard.writeText(t);$("msg").textContent="Copiado. Cola no Discord."}
-  catch{$("txt").value=t;$("txt").hidden=false;$("txt").select();$("msg").textContent="Copia o texto abaixo."}
+  try{await navigator.clipboard.writeText(t);toast("Copiado. Cola no Discord.")}
+  catch{$("txt").value=t;$("txt").hidden=false;$("txt").select()}
 };
-$("reg").onclick=async()=>{
+$("reg").onclick=$("reg2").onclick=async()=>{
   if(busy)return;
-  busy=true;ref??=crypto.randomUUID(); // repetir depois de uma falha não regista duas vezes
-  $("msg").textContent="A registar…";draw();
+  busy=true;ref??=crypto.randomUUID();draw(); // repetir depois de uma falha não regista duas vezes
   try{
     const{total}=await api("job",{ref,s,total:calc(s).total});
     s=empty();undo=null;ref=null;busy=false;fields();draw();
-    $("msg").textContent="Serviço de "+money(total)+" registado.";
-    mine();
-  }catch(x){busy=false;draw();$("msg").textContent=x.message}
+    toast("Serviço de "+money(total)+" registado.");
+  }catch(x){busy=false;draw();toast(x.message)}
 };
 async function mine(){
   try{
     const n=new Date(),d=await api("mine",null,{from:new Date(n.getFullYear(),n.getMonth(),1).toISOString()});
-    $("mtot").textContent=money(d.total)+" em "+plural(d.n);
-    $("mjobs").replaceChildren(...(d.jobs.length?d.jobs.map(j=>jobRow(j)):[none("Ainda não registaste nenhum serviço.")]));
-  }catch(x){$("mjobs").replaceChildren(none(x.message))}
+    big("mtot",d.total);$("mn").textContent=plural(d.n);
+    wipe($("mjobs"));
+    d.jobs.length?list($("mjobs"),d.jobs):$("mjobs").append(none("Ainda não registaste nenhum serviço. Faz o primeiro na calculadora."));
+  }catch(x){toast(x.message)}
 }
 
-/* ---------- Admin ---------- */
-const PER=[["Hoje",(y,m,d)=>new Date(y,m,d)],["Esta semana",(y,m,d,w)=>new Date(y,m,d-(w+6)%7)],["Este mês",(y,m)=>new Date(y,m,1)],["Sempre",null]];
-let per=2,run=0,last=null;
+/* ---------- Painel ---------- */
+const PER=[["Hoje",(y,m,d)=>new Date(y,m,d)],["Semana",(y,m,d,w)=>new Date(y,m,d-(w+6)%7)],["Mês",(y,m)=>new Date(y,m,1)],["Sempre",null]];
+let per=2,seq=0,last=null;
 $("per").append(...PER.map(([n],i)=>el("button",{type:"button",textContent:n,onclick:()=>{per=i;refresh()}})));
 const range=()=>{const n=new Date(),f=PER[per][1];return f?{from:f(n.getFullYear(),n.getMonth(),n.getDate(),n.getDay()).toISOString()}:{}};
-const say=t=>$("amsg").textContent=t;
 
-async function refresh(keep){
-  const my=++run,pr=range(),f=$("fmech").value;
+async function refresh(){
+  const my=++seq,pr=range(),f=$("fmech").value;
   [...$("per").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===per));
   try{
     const[{mechanics:ms,admin:ad},j]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr)]);
-    if(my!==run)return;
-    if(!keep)say("");
-    $("otot").textContent=money(ms.reduce((a,m)=>a+m.total,ad.total));
+    if(my!==seq)return;
+    big("otot",ms.reduce((a,m)=>a+m.total,ad.total));
     $("on").textContent=plural(ms.reduce((a,m)=>a+m.n,ad.n));
-    const max=Math.max(1,ad.total,...ms.map(m=>m.total));
-    $("mechs").replaceChildren(...(ms.length?ms.map(m=>mechRow(m,max)):[none("Ainda não há mecânicos. Cria a primeira conta em baixo.")]));
-    if(ad.n)$("mechs").append(mechRow({name:"Admin",username:"serviços feitos na conta admin",active:true,...ad},max));
+    const all=ad.n?[...ms,{name:"Admin",note:"Conta admin",active:true,...ad}].sort((a,b)=>b.total-a.total):ms;
+    const max=Math.max(1,...all.map(m=>m.total));
+    $("mechs").replaceChildren(...all.map(m=>mechRow(m,max)));
+    if(!ms.length)$("mechs").append(none("Ainda não há mecânicos. Cria a primeira conta para começarem a registar serviços."));
     $("fmech").replaceChildren(el("option",{value:"",textContent:"Todos"}),el("option",{value:"0",textContent:"Admin"}),...ms.map(m=>el("option",{value:m.id,textContent:m.name})));
     $("fmech").value=f;
-    if($("fmech").value!==f){$("fmech").value="";return refresh(keep)}
-    $("ajobs").replaceChildren();jobs(j);
-  }catch(x){if(my===run)say(x.message)}
+    if($("fmech").value!==f){$("fmech").value="";return refresh()}
+    wipe($("ajobs"));
+    if(!j.jobs.length)$("ajobs").append(none("Sem serviços neste período."));
+    jobs(j);
+  }catch(x){if(my===seq)toast(x.message)}
 }
-function jobs(j){
-  $("ajobs").append(...(j.jobs.length?j.jobs.map(x=>jobRow(x,del)):[none("Sem serviços neste período.")]));
-  last=j.jobs.at(-1)?.id;$("more").hidden=!j.more;
-}
-async function act(r,b,ok){try{await api(r,b);say(ok);await refresh(true);return true}catch(x){say(x.message);return false}}
-const del=j=>{if(confirm(`Apagar o serviço de ${j.mechanic} (${money(j.total)})? Não dá para recuperar.`))act("deljob",{id:j.id},"Serviço apagado.")};
+function jobs(j){list($("ajobs"),j.jobs,del);last=j.jobs.at(-1)?.id;$("more").hidden=!j.more}
+const act=async(r,b,ok)=>{await api(r,b);toast(ok);refresh()};
+const del=j=>ask({title:"Apagar serviço",text:`${j.mechanic}, ${money(j.total)}. Sai do total da oficina e não dá para recuperar.`,ok:"Apagar serviço",go:()=>act("deljob",{id:j.id},"Serviço apagado.")});
+const PASS={minLength:8,maxLength:200};
 function mechRow(m,max){
-  const bar=el("i");bar.style.width=m.total/max*100+"%";
-  const ops=el("div",{className:"ops"});
-  const menu=()=>ops.replaceChildren(
-    el("button",{type:"button",className:"btn",textContent:"Mudar password",onclick:()=>{
-      const i=el("input",{placeholder:"Nova password",minLength:8,maxLength:200,autocomplete:"off",autocapitalize:"none"});
-      i.setAttribute("aria-label","Nova password de "+m.name);
-      ops.replaceChildren(i,el("button",{type:"button",className:"btn",textContent:"Guardar",onclick:()=>act("password",{id:m.id,pass:i.value},"Password de "+m.name+" alterada.")}),el("button",{type:"button",className:"btn",textContent:"Cancelar",onclick:menu}));
-      i.focus();
-    }}),
-    el("button",{type:"button",className:"btn",textContent:m.active?"Desativar":"Ativar",onclick:()=>act("active",{id:m.id,active:!m.active},m.name+(m.active?" já não consegue entrar.":" já pode entrar."))}),
-    el("button",{type:"button",className:"btn",textContent:"Eliminar",onclick:()=>{if(confirm(`Eliminar a conta de ${m.name}? Não dá para recuperar. Os serviços que já registou continuam no total da oficina.`))act("delmech",{id:m.id},"Conta de "+m.name+" eliminada.")}}));
-  if(m.id&&!m.deleted)menu();
-  return el("div",{className:"mech"+(m.active?"":" off")},el("b",{textContent:m.name}),el("b",{className:"v",textContent:money(m.total)}),
-    el("small",{textContent:m.deleted?"conta eliminada":m.username+(m.active?"":" · desativado")}),el("small",{className:"n",textContent:plural(m.n)}),el("div",{className:"tr"},bar),ops);
+  const i=el("i");i.style.width=m.total/max*100+"%";
+  const r=el("div",{className:"mech"+(m.active?"":" off")},el("b",{textContent:m.name}),el("b",{className:"v",textContent:money(m.total)}),
+    el("small",{textContent:m.note||(m.deleted?"Conta eliminada":m.username+(m.active?"":" (desativado)"))}),el("small",{className:"n",textContent:plural(m.n)}));
+  if(m.id&&!m.deleted){
+    const b=(textContent,onclick)=>el("button",{type:"button",textContent,onclick});
+    const sm=el("summary",{textContent:"⋮"});sm.setAttribute("aria-label","Opções de "+m.name);
+    r.append(el("details",{className:"menu"},sm,el("div",{},
+      b("Mudar password",()=>ask({title:"Mudar password de "+m.name,text:"A sessão atual do mecânico termina.",fields:[["pass","Nova password (mínimo 8 caracteres)",PASS]],ok:"Mudar password",go:v=>act("password",{id:m.id,...v},"Password de "+m.name+" mudada.")})),
+      b(m.active?"Desativar conta":"Ativar conta",()=>act("active",{id:m.id,active:!m.active},m.name+(m.active?" já não consegue entrar.":" já pode entrar.")).catch(x=>toast(x.message))),
+      b("Eliminar conta",()=>ask({title:"Eliminar conta de "+m.name,text:"Não dá para recuperar. Os serviços que já registou continuam no total da oficina.",ok:"Eliminar conta",go:()=>act("delmech",{id:m.id},"Conta de "+m.name+" eliminada.")})))));
+  }
+  r.append(el("div",{className:"bar"},i));
+  return r;
 }
-$("fmech").onchange=()=>refresh();
+$("novo").onclick=()=>ask({title:"Criar mecânico",fields:[["name","Nome",{maxLength:40,autocapitalize:"words"}],["user","Utilizador para entrar",{maxLength:30}],["pass","Password (mínimo 8 caracteres)",PASS]],ok:"Criar mecânico",go:v=>act("mechanic",v,"Conta de "+v.name.trim()+" criada.")});
+$("fmech").onchange=refresh;
 $("more").onclick=async()=>{
-  const my=run,f=$("fmech").value;$("more").disabled=true;
-  try{const j=await api("jobs",null,{...range(),...(f&&{mech:f}),before:last});if(my===run)jobs(j)}catch(x){say(x.message)}
+  const my=seq,f=$("fmech").value;$("more").disabled=true;
+  try{const j=await api("jobs",null,{...range(),...(f&&{mech:f}),before:last});if(my===seq)jobs(j)}catch(x){toast(x.message)}
   $("more").disabled=false;
-};
-$("novo").onsubmit=async e=>{
-  e.preventDefault();
-  const b=e.submitter,n=$("nn").value.trim();if(b)b.disabled=true;
-  if(await act("mechanic",{name:n,user:$("nu").value,pass:$("np").value},"Conta de "+n+" criada."))e.target.reset();
-  if(b)b.disabled=false;
-  $("amsg").scrollIntoView({block:"center"});
 };
 
 api("me").then(d=>show(d.me)).catch(x=>show(null,x.message));
