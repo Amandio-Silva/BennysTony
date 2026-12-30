@@ -27,6 +27,9 @@ alter table jobs alter column mechanic_id drop not null,drop column if exists cl
 create index if not exists jobs_mech on jobs(mechanic_id,created_at);
 create table if not exists payments(id serial primary key,mechanic_id int not null references mechanics(id),billed bigint not null,amount bigint not null,created_at timestamptz not null default now());
 alter table jobs add column if not exists payment_id int references payments(id) on delete set null;
+alter table payments add column if not exists week date;
+create table if not exists logs(id serial primary key,at timestamptz not null default now(),who text not null,action text not null,payment_id int not null,mechanic text not null,week date,jobs int not null,amount bigint not null);
+insert into logs(at,who,action,payment_id,mechanic,jobs,amount) select p.created_at,'Admin','pago',p.id,m.name,(select count(*) from jobs where payment_id=p.id),p.amount from payments p join mechanics m on m.id=p.mechanic_id where not exists(select 1 from logs l where l.payment_id=p.id);
 create table if not exists attempts(key text not null,at timestamptz not null default now());
 create index if not exists attempts_key on attempts(key,at);
 commit;`;
@@ -61,6 +64,8 @@ const date=v=>{if(!v)return null;const d=new Date(v);if(isNaN(d))throw new Err(4
 const password=v=>{if(typeof v!=="string"||v.length<8||v.length>200)throw new Err(400,"A password tem de ter pelo menos 8 caracteres.");return v};
 const username=v=>{const u=str(v,40).toLowerCase();if(!/^[a-z0-9._-]{3,30}$/.test(u))throw new Err(400,"O utilizador tem de ter 3 a 30 letras sem acentos, números, ponto, - ou _.");if(u===ADMIN_USER.trim().toLowerCase())throw new Err(409,"Esse utilizador já existe.");return u};
 
+// Semana de segunda a domingo, na hora de Lisboa. Devolve o dia da segunda-feira.
+const week=c=>`date_trunc('week',${c} at time zone 'Europe/Lisbon')::date`;
 const JOB="j.id,j.lines,j.total,j.created_at";
 const R={
   async "GET me"(c){return{me:c.me&&{role:c.me.role,name:c.me.name}}},
@@ -122,23 +127,37 @@ const R={
     return{jobs:jobs.slice(0,50),more:jobs.length>50};
   },
   async "GET payouts"(){
-    const due=await q("select m.id,m.name,m.deleted,count(*)::int n,sum(j.total)::bigint billed,max(j.id) upto from jobs j join mechanics m on m.id=j.mechanic_id where j.payment_id is null group by m.id order by billed desc,m.name");
-    return{due:due.map(d=>({...d,amount:share(d.billed)})),done:await q("select p.id,p.billed,p.amount,p.created_at,m.name from payments p join mechanics m on m.id=p.mechanic_id order by p.id desc limit 30")};
+    const due=await q(`select m.id,m.name,m.deleted,${week("j.created_at")}::text week,${week("j.created_at")}<${week("now()")} closed,count(*)::int n,sum(j.total)::bigint billed from jobs j join mechanics m on m.id=j.mechanic_id where j.payment_id is null group by m.id,${week("j.created_at")} order by closed desc,week,billed desc,m.name`);
+    return{due:due.map(d=>({...d,amount:share(d.billed)}))};
   },
-  // Paga só os serviços que o admin viu na tabela (até upto); se o valor mudou, recusa.
-  async "POST pay"({b}){
-    const m=id(b.id),upto=id(b.upto);
+  async "GET logs"({p}){
+    const bf=p.get("before");
+    const logs=await q("select l.id,l.at,l.who,l.action,l.mechanic,l.week::text,l.jobs,l.amount,p.id payment from logs l left join payments p on p.id=l.payment_id and l.action='pago' where $1::int is null or l.id<$1 order by l.id desc limit 31",[bf?id(bf):null]);
+    return{logs:logs.slice(0,30),more:logs.length>30};
+  },
+  // Só se pagam semanas fechadas. Se o valor mudou desde que o admin viu a tabela, recusa.
+  async "POST pay"({me,b}){
+    const m=id(b.id),w=str(b.week,10);
+    if(!/^\d{4}-\d\d-\d\d$/.test(w))throw new Err(400,"Pedido inválido.");
     await tx(async q=>{
-      await q("select id from mechanics where id=$1 for update",[m]);
-      const jobs=await q("select id,total from jobs where mechanic_id=$1 and payment_id is null and id<=$2 for update",[m,upto]);
+      const[k]=await q("select name from mechanics where id=$1 for update",[m]);
+      const jobs=await q(`select id,total from jobs where mechanic_id=$1 and payment_id is null and ${week("created_at")}::text=$2 and ${week("created_at")}<${week("now()")} for update`,[m,w]);
       const billed=jobs.reduce((a,j)=>a+j.total,0);
-      if(!jobs.length||billed!==b.billed)throw new Err(409,"O valor mudou entretanto. Fecha esta janela e confirma a tabela.");
-      const[p]=await q("insert into payments(mechanic_id,billed,amount) values($1,$2,$3) returning id",[m,billed,share(billed)]);
+      if(!jobs.length||billed!==b.billed)throw new Err(409,"O valor mudou entretanto. Fecha esta janela e atualiza a página.");
+      const[p]=await q("insert into payments(mechanic_id,billed,amount,week) values($1,$2,$3,$4) returning id",[m,billed,share(billed),w]);
       await q("update jobs set payment_id=$1 where id=any($2::int[])",[p.id,jobs.map(j=>j.id)]);
+      await q("insert into logs(who,action,payment_id,mechanic,week,jobs,amount) values($1,'pago',$2,$3,$4,$5,$6)",[me.name,p.id,k.name,w,jobs.length,share(billed)]);
     });
     return{};
   },
-  async "POST unpay"({b}){await q("delete from payments where id=$1",[id(b.id)]);return{}},
+  async "POST unpay"({me,b}){
+    await tx(async q=>{
+      const r=await q("insert into logs(who,action,payment_id,mechanic,week,jobs,amount) select $1,'anulado',p.id,m.name,p.week,(select count(*) from jobs where payment_id=p.id),p.amount from payments p join mechanics m on m.id=p.mechanic_id where p.id=$2 for update of p returning id",[me.name,id(b.id)]);
+      if(!r.length)throw new Err(409,"Este pagamento já foi anulado.");
+      await q("delete from payments where id=$1",[id(b.id)]);
+    });
+    return{};
+  },
   async "POST mechanic"({b}){
     const name=str(b.name,40);
     if(!name)throw new Err(400,"Escreve o nome do mecânico.");

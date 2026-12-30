@@ -41,7 +41,7 @@ function show(me,msg=""){
   $("wait").hidden=true;$("login").hidden=!!me;$("app").hidden=!me;
   $("lmsg").textContent=msg;$("nome").textContent=me?.name||"";
   if($("dlg").open)$("dlg").close();
-  if(!me){for(const i of["mechs","ajobs","mjobs","pdue","pfoot","pdone"])$(i).replaceChildren();return}
+  if(!me){for(const i of["mechs","ajobs","mjobs","pdue","logs"])$(i).replaceChildren();return}
   const v=VIEWS[me.role];
   $("nav").replaceChildren(...v.map(([id,n])=>el("button",{type:"button",textContent:n,value:id,onclick:()=>view(id)})));
   load();view(v[0][0]);
@@ -173,12 +173,12 @@ async function refresh(){
   const my=++seq,pr=range(),f=$("fmech").value;
   [...$("per").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===per));
   try{
-    const[{mechanics:ms,admin:ad},j,po]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr),api("payouts")]);
+    const[{mechanics:ms,admin:ad},j,po,lg]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr),api("payouts"),api("logs")]);
     if(my!==seq)return;
     big("otot",ms.reduce((a,m)=>a+m.total,ad.total));
     const cut=ms.reduce((a,m)=>a+share(m.total),0),tot=ms.reduce((a,m)=>a+m.total,ad.total);
     $("on").textContent=`${plural(ms.reduce((a,m)=>a+m.n,ad.n))}. ${money(tot-cut)} para a oficina e ${money(cut)} para os mecânicos.`;
-    payouts(po);
+    payouts(po);$("logs").replaceChildren();addLogs(lg);
     const all=ad.n?[...ms,{name:"Admin",note:"Conta admin",active:true,...ad}].sort((a,b)=>b.total-a.total):ms;
     const max=Math.max(1,...all.map(m=>m.total));
     $("mechs").replaceChildren(...all.map(m=>mechRow(m,max)));
@@ -194,21 +194,42 @@ async function refresh(){
 function jobs(j){list($("ajobs"),j.jobs,del);last=j.jobs.at(-1)?.id;$("more").hidden=!j.more}
 const act=async(r,b,ok)=>{await api(r,b);toast(ok);refresh()};
 const del=j=>ask({title:"Apagar serviço",text:`${j.mechanic}, ${money(j.total)}. Sai do total da oficina e não dá para recuperar.`,ok:"Apagar serviço",go:()=>act("deljob",{id:j.id},"Serviço apagado.")});
-const full2=d=>new Date(d).toLocaleString("pt-PT",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"});
-$("pnote").textContent=`Cada mecânico recebe ${SHARE}% do que fatura. A tabela junta tudo o que ainda não foi pago, de qualquer data.`;
-function payouts({due,done}){
-  const td=(className,...k)=>el("td",{className},...k);
+const stamp=d=>new Date(d).toLocaleString("pt-PT",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+const weekName=w=>{ // "2026-12-21" -> "21 a 27 de dezembro"
+  if(!w)return"Várias semanas";
+  const[y,m,d]=w.split("-").map(Number),a=new Date(y,m-1,d),b=new Date(y,m-1,d+6),mo=x=>x.toLocaleDateString("pt-PT",{month:"long"});
+  return a.getMonth()===b.getMonth()?`${d} a ${b.getDate()} de ${mo(b)}`:`${d} de ${mo(a)} a ${b.getDate()} de ${mo(b)}`;
+};
+const td=(className,...k)=>el("td",{className},...k);
+$("pnote").textContent=`Cada mecânico recebe ${SHARE}% do que fatura. As semanas vão de segunda a domingo e pagam-se depois de fecharem.`;
+function payouts({due}){
   $("ptab").hidden=!due.length;
   $("pay").querySelector(".none")?.remove();
   if(!due.length)$("ptab").after(none("Não há nada por pagar."));
-  $("pdue").replaceChildren(...due.map(d=>el("tr",{},td("",d.name,el("small",{textContent:plural(d.n)+(d.deleted?", conta eliminada":"")})),td("m",money(d.billed)),td("m a",money(d.amount)),
-    td("",el("button",{type:"button",className:"btn",textContent:"Marcar como pago",onclick:()=>ask({title:`Pagar ${money(d.amount)} a ${d.name}`,text:`É ${SHARE}% de ${money(d.billed)} (${plural(d.n)}). Entrega o dinheiro no jogo e confirma aqui.`,ok:"Marcar como pago",go:()=>act("pay",{id:d.id,upto:d.upto,billed:d.billed},"Pagamento a "+d.name+" registado.")})})))));
-  const sum=k=>money(due.reduce((a,d)=>a+d[k],0));
-  $("pfoot").replaceChildren(el("tr",{},td("","Total a pagar"),td("m",sum("billed")),td("m a",sum("amount")),td("")));
-  $("phist").hidden=!done.length;
-  $("pdone").replaceChildren(...done.map(p=>el("div",{className:"paid"},el("span",{},el("b",{textContent:p.name}),el("small",{textContent:full2(p.created_at)})),el("b",{textContent:money(p.amount)}),
-    el("button",{type:"button",className:"btn",textContent:"Anular",onclick:()=>ask({title:"Anular pagamento",text:`${p.name}, ${money(p.amount)}. Os serviços voltam a ficar por pagar.`,ok:"Anular pagamento",go:()=>act("unpay",{id:p.id},"Pagamento anulado.")})}))));
+  const rows=[],ok=due.filter(d=>d.closed);let w=null;
+  const sum=()=>{if(ok.length)rows.push(el("tr",{className:"tt"},td("","Total a pagar agora"),td("m",money(ok.reduce((a,d)=>a+d.billed,0))),td("m a",money(ok.reduce((a,d)=>a+d.amount,0))),td("do")))};
+  for(const d of due){
+    if(d.week!==w){
+      if(!d.closed)sum();
+      w=d.week;rows.push(el("tr",{className:"wk"},el("td",{colSpan:4,textContent:(d.closed?"Semana de ":"Semana em curso, ")+weekName(w)+(d.closed?"":". Paga-se a partir de segunda-feira.")})));
+    }
+    rows.push(el("tr",{},td("",d.name,el("small",{textContent:plural(d.n)+(d.deleted?", conta eliminada":"")})),td("m",money(d.billed)),td("m a",money(d.amount)),
+      td("do",...(d.closed?[el("button",{type:"button",className:"btn",textContent:"Marcar como pago",onclick:()=>ask({title:`Pagar ${money(d.amount)} a ${d.name}`,text:`Semana de ${weekName(d.week)}: ${SHARE}% de ${money(d.billed)} (${plural(d.n)}). Entrega o dinheiro no jogo e confirma aqui.`,ok:"Marcar como pago",go:()=>act("pay",{id:d.id,week:d.week,billed:d.billed},"Pagamento a "+d.name+" registado.")})})]:[]))));
+  }
+  if(due.every(d=>d.closed))sum();
+  $("pdue").replaceChildren(...rows);
 }
+let lastLog=null;
+function addLogs({logs,more}){
+  $("logs").append(...logs.map(l=>el("tr",{className:l.action==="anulado"?"undo":""},td("",stamp(l.at)),td("",l.mechanic),td("",weekName(l.week)),td("",l.who+(l.action==="anulado"?" anulou":"")),td("",money(l.amount)),
+    td("",...(l.payment?[el("button",{type:"button",className:"btn",textContent:"Anular",onclick:()=>ask({title:"Anular pagamento",text:`${l.mechanic}, ${money(l.amount)}. Os serviços voltam a ficar por pagar e a anulação fica no registo.`,ok:"Anular pagamento",go:()=>act("unpay",{id:l.payment},"Pagamento anulado.")})})]:l.action==="pago"?["Anulado"]:[])))));
+  lastLog=logs.at(-1)?.id;$("lmore").hidden=!more;$("hist").hidden=!$("logs").children.length;
+}
+$("lmore").onclick=async()=>{
+  const my=seq;$("lmore").disabled=true;
+  try{const l=await api("logs",null,{before:lastLog});if(my===seq)addLogs(l)}catch(x){toast(x.message)}
+  $("lmore").disabled=false;
+};
 const PASS={minLength:8,maxLength:200};
 function mechRow(m,max){
   const i=el("i");i.style.width=m.total/max*100+"%";

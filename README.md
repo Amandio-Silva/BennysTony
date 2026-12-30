@@ -18,7 +18,7 @@ A password do admin muda-se na Vercel, na variável `ADMIN_PASSWORD`, seguida de
 
 ## Parte do mecânico
 
-Cada mecânico recebe 50% do que fatura. A percentagem é `SHARE`, em `public/calc.js`.
+Cada mecânico recebe 50% do que fatura. A percentagem é `SHARE`, em `public/calc.js`. Paga-se por semana (segunda a domingo, hora de Lisboa), depois de fechar. Cada pagamento e anulação fica no registo.
 
 ## Mudar preços
 

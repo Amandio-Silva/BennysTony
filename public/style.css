@@ -159,17 +159,32 @@ select{max-width:200px}
 #ptab td:last-child{text-align:right}
 #ptab tfoot td{border-top:2px solid #fff}
 #ptab .btn{background:#fff;color:#000;border-color:#fff;font-weight:650}#ptab .btn:hover{background:#d9dade}
-#phist{margin-top:10px}#phist>summary{display:inline-block;padding:10px 0;cursor:pointer;font-weight:600;color:var(--fog)}#phist>summary:hover{color:#fff}
-.paid{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 16px;align-items:center;padding:8px 0;border-top:1px solid #24262a}
-.paid small{display:block;color:var(--fog);font-size:14.5px}
+#ptab .wk td:last-child{text-align:left;padding:22px 0 8px;border:0;font-size:16px;font-weight:650}#ptab .wk:first-child td:last-child{padding-top:10px}
+#ptab .tt td{border-top:2px solid #fff}
+#hist{margin-bottom:48px}
+#ltab{width:100%;margin-top:12px;border-collapse:collapse}
+#ltab th{font-weight:550;color:var(--fog);font-size:14.5px;text-align:left;padding:8px 12px 8px 0}
+#ltab td{padding:10px 12px 10px 0;border-top:1px solid #24262a;height:61px}
+#ltab th:nth-child(5),#ltab td:nth-child(5){text-align:right}#ltab td:nth-child(5){font-weight:700;white-space:nowrap}
+#ltab td:nth-child(2){font-weight:650;overflow-wrap:anywhere}
+#ltab td:last-child{text-align:right;padding-right:0;width:110px}
+#ltab .undo td{color:var(--fog)}#ltab .undo td:nth-child(5){text-decoration:line-through}
+#lmore{width:100%;margin-top:12px}
 @media(max-width:619px){
-#ptab,#ptab tbody,#ptab tfoot{display:block}#ptab thead{display:none}
-#ptab tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;border-top:1px solid #24262a}
-#ptab tfoot tr{border-top:2px solid #fff}
-#ptab td{border:0!important;padding:0}
-#ptab td:nth-child(3){grid-area:1/2;align-self:center}
-#ptab td:nth-child(2){grid-area:2/1;text-align:left;color:var(--fog);font-size:14.5px}#ptab td:nth-child(2)::before{content:"Faturou "}
-#ptab td:last-child{grid-area:3/1/4/3}#ptab td:last-child:empty{display:none}#ptab .btn{width:100%;min-height:44px;margin-top:8px}
+#ptab,#ptab tbody,#ltab,#ltab tbody{display:block}#ptab thead,#ltab thead{display:none}
+#ptab tr,#ltab tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;border-top:1px solid #24262a}
+#ptab td,#ltab td{border:0!important;padding:0;height:auto}
+#ptab .wk{border:0;padding:20px 0 6px;display:block}#ptab .wk td:last-child{padding:0}
+#ptab .tt{border-top:2px solid #fff}
+#ptab .m.a{grid-area:1/2;align-self:center}
+#ptab td:nth-child(2):not(.a){grid-area:2/1;text-align:left;color:var(--fog);font-size:14.5px}#ptab td:nth-child(2):not(.a)::before{content:"Faturou "}
+#ptab .do{grid-area:3/1/4/3}#ptab .do:empty{display:none}#ptab .btn{width:100%;min-height:44px;margin-top:8px}
+#ltab td:nth-child(1){grid-area:2/1;color:var(--fog);font-size:14.5px}
+#ltab td:nth-child(2){grid-area:1/1}
+#ltab td:nth-child(3){grid-area:3/1;color:var(--fog);font-size:14.5px}#ltab td:nth-child(3)::before{content:"Semana: "}
+#ltab td:nth-child(4){grid-area:4/1;color:var(--fog);font-size:14.5px}#ltab td:nth-child(4)::before{content:"Quem: "}
+#ltab td:nth-child(5){grid-area:1/2}
+#ltab td:last-child{grid-area:2/2/5/3;width:auto;align-self:end}
 }
 
 /* Avisos e janelas */
