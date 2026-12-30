@@ -1,4 +1,4 @@
-import{LEVELS,ITEMS,KIT,BOT,P,PACKS,ALL,SHARE,share,GOODS,GMAX,PRICES,getPrices,setPrices,checkPrices,stepFor,cleanSale,calcSale,empty,money,full,clean,calc}from"./calc.js";
+import{LEVELS,ITEMS,KIT,BOT,P,PACKS,ALL,SHARE,share,split,GOODS,GMAX,PRICES,COSTS,isCost,getPrices,setPrices,checkPrices,stepFor,cleanSale,calcSale,empty,money,full,clean,calc}from"./calc.js";
 import{car,paint}from"./car.js";
 const $=i=>document.getElementById(i);
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
@@ -42,6 +42,7 @@ function show(me,msg=""){
   $("lmsg").textContent=msg;$("nome").textContent=me?.name||"";
   if($("dlg").open)$("dlg").close();
   if(!me){for(const i of["mechs","ajobs","mjobs","pdue","logs"])$(i).replaceChildren();return}
+  admin=me.role==="admin";
   const v=VIEWS[me.role];
   $("nav").replaceChildren(...v.map(([id,n])=>el("button",{type:"button",textContent:n,value:id,onclick:()=>view(id)})));
   document.body.classList.toggle("four",v.length>3);
@@ -82,10 +83,15 @@ function list(box,jobs,del){
     const d=el("details",{className:"job"},
       el("summary",{},el("b",{textContent:j.mechanic||names}),el("b",{className:"v",textContent:money(j.total)}),el("small",{textContent:j.mechanic?names:""}),el("small",{textContent:hour(j.created_at)})),
       el("ul",{},...j.lines.map(([n,v])=>el("li",{},el("span",{textContent:n}),el("b",{textContent:money(v)})))));
+    if(j.cost!=null){
+      const x=split(j.total,j.cost);
+      d.lastChild.append(...[["Custo",j.cost],["Lucro",x.profit],...(j.mechanic_id?[["Parte do mecânico",x.mec]]:[])].map(([n,v])=>el("li",{className:"cut"},el("span",{textContent:n}),el("b",{textContent:cash(v)}))));
+    }
     d.append(del?el("button",{type:"button",className:"btn",textContent:"Apagar serviço",onclick:()=>del(j)}):el("br"));
     box.append(d);
   }
 }
+const cash=n=>n<0?"-"+money(-n):money(n);
 const wipe=box=>{box.replaceChildren();delete box.dataset.day};
 
 // O tamanho da letra ajusta-se ao número de algarismos.
@@ -110,6 +116,15 @@ async function copy(c,box){
   catch{box.value=t;box.hidden=false;box.select()}
 }
 const lineRows=(c,hint)=>c.lines.length?c.lines.map(([n,v])=>el("li",{},el("span",{textContent:n}),el("b",{textContent:money(v)}))):[el("li",{className:"hint",textContent:hint})];
+// Divisão do lucro. Só aparece no ecrã: não vai no texto copiado para o cliente.
+let admin=false;
+function cut(box,c){
+  box.hidden=!c.lines.length;
+  const x=split(c.total,c.cost);
+  box.replaceChildren(...[["Custo",c.cost],["Lucro",x.profit],[`Mecânico (${SHARE}%)`,x.mec],["Oficina",x.shop]].map(([n,v],i)=>el("p",{className:i>1?"to":""},el("span",{textContent:n}),el("b",{textContent:cash(v)}))),
+    ...(c.missing.length?[el("small",{textContent:"Sem custo definido, conta tudo como lucro: "+c.missing.join(", ")+"."})]:[]),
+    ...(admin?[el("small",{textContent:"Se registares com a conta admin, o lucro fica todo para a oficina."})]:[]));
+}
 function draw(){
   document.querySelectorAll("[data-id]").forEach(b=>{
     const now=s.sel[b.dataset.id]||0,l=+b.dataset.l;
@@ -121,6 +136,7 @@ function draw(){
   $("kitO").textContent=money(s.kitP);$("botO").textContent=money(s.botP);$("botQ").textContent=s.bot;
   const c=calc(s);
   $("lines").replaceChildren(...lineRows(c,"Escolhe peças na lista ou toca no carro."));
+  cut($("cut"),c);
   $("tot").textContent=$("tot2").textContent=money(c.total);
   $("save").textContent=c.tip?"O "+c.tip[0]+" fica "+money(c.tip[1])+" mais barato e inclui mais peças.":c.saved>0?"Poupa "+money(c.saved)+" com o pacote full.":"";
   $("txt").hidden=true;
@@ -178,6 +194,7 @@ function drawSale(){
   }
   const c=calcSale(v);
   $("vlines").replaceChildren(...lineRows(c,"Põe a quantidade de cada artigo que vendeste."));
+  cut($("vcut"),c);
   $("vtot").textContent=$("vtot2").textContent=money(c.total);
   $("vtxt").hidden=true;
   $("vreg").disabled=$("vreg2").disabled=vbusy||!c.total;
@@ -220,15 +237,18 @@ function apply(p){
 async function sync(){try{const{prices}=await api("prices");if(!busy&&!vbusy)apply(prices)}catch{}}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!$("app").hidden)sync()});
 
-const dots=n=>money(n).slice(1);
+const dots=n=>n===null?"":money(n).slice(1);
 // Aceita 60.000, 60000 e 60k.
 const parse=t=>{const x=t.replace(/[\s.$]/g,"").toLowerCase(),m=x.match(/^(\d{1,9})(k?)$/);return m?+m[1]*(m[2]?1000:1):NaN};
+// Um custo pode ficar em branco (null) ou ser 0; um preço de venda não.
+const value=i=>isCost(i.name)&&!i.value.trim()?null:parse(i.value);
+const valid=(k,x)=>x===null||x>=(isCost(k)?0:1)&&x<=999999999;
 function form(){
   const now=getPrices();
-  $("plist").replaceChildren(...PRICES.map(g=>el("section",{},el("h2",{textContent:g.t}),el("div",{className:g.r.some(r=>r.f.length>1)?"":"half"},...g.r.map(r=>
+  $("plist").replaceChildren(...[...PRICES,...COSTS].map(g=>el("section",{},el("h2",{textContent:g.t}),el("div",{className:g.r.some(r=>r.f.length>1)?"":"half"},...g.r.map(r=>
     el("div",{className:"prow"+(r.f.length>1?" many":"")},el("b",{textContent:r.n}),el("div",{className:"pf"},...r.f.map(([k,l])=>{
-      const i=el("input",{name:k,value:dots(now[k]),inputMode:"text",autocomplete:"off",maxLength:13});
-      i.setAttribute("aria-label",r.n+(l?", "+l:""));
+      const i=el("input",{name:k,value:dots(now[k]),inputMode:"text",autocomplete:"off",maxLength:13,placeholder:isCost(k)?"Por preencher":""});
+      i.setAttribute("aria-label",(isCost(k)?"Custo, ":"")+r.n+(l?", "+l:""));
       return el("label",{},l,el("span",{},i));
     }))))))));
   count();
@@ -236,7 +256,7 @@ function form(){
 const inputs=()=>[...$("plist").querySelectorAll("input")];
 function count(){
   const now=getPrices();let n=0,bad=0;
-  for(const i of inputs()){const x=parse(i.value),b=!(x>=1&&x<=999999999),d=b||x!==now[i.name];i.classList.toggle("new",d);i.setAttribute("aria-invalid",b);n+=d;bad+=b}
+  for(const i of inputs()){const x=value(i),b=!valid(i.name,x),d=b||x!==now[i.name];i.classList.toggle("new",d);i.setAttribute("aria-invalid",b);n+=d;bad+=b}
   $("psave").hidden=!n;$("pgo").disabled=!!bad;
   $("pcount").textContent=bad?"Há preços por corrigir":n===1?"1 preço alterado":n+" preços alterados";
 }
@@ -246,7 +266,7 @@ $("preset").onclick=form;
 $("pform").onsubmit=async e=>{
   e.preventDefault();if($("psave").hidden||$("pgo").disabled)return;
   const now=getPrices(),changes={};
-  for(const i of inputs()){const x=parse(i.value);if(x!==now[i.name])changes[i.name]=x}
+  for(const i of inputs()){const x=value(i);if(x!==now[i.name])changes[i.name]=x}
   const err=checkPrices({...now,...changes});
   if(err)return toast(err);
   $("pgo").disabled=true;
@@ -258,7 +278,7 @@ addEventListener("beforeunload",e=>{if(!$("app").hidden&&!$("psave").hidden)e.pr
 async function mine(){
   try{
     const n=new Date(),d=await api("mine",null,{from:new Date(n.getFullYear(),n.getMonth(),1).toISOString()});
-    big("mtot",d.total);$("mn").textContent=plural(d.n)+(d.due===null?"":`. Tens ${money(d.due)} por receber (${SHARE}% do que faturaste e ainda não foi pago).`);
+    big("mtot",d.total);$("mn").textContent=plural(d.n)+(d.due===null?"":`. Tens ${money(d.due)} por receber (${SHARE}% do lucro dos serviços ainda não pagos).`);
     wipe($("mjobs"));
     d.jobs.length?list($("mjobs"),d.jobs):$("mjobs").append(none("Ainda não registaste nenhum serviço. Começa em Tunes ou Desmanche."));
   }catch(x){toast(x.message)}
@@ -277,8 +297,8 @@ async function refresh(){
     const[{mechanics:ms,admin:ad},j,po,lg]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr),api("payouts"),api("logs")]);
     if(my!==seq)return;
     big("otot",ms.reduce((a,m)=>a+m.total,ad.total));
-    const cut=ms.reduce((a,m)=>a+share(m.total),0),tot=ms.reduce((a,m)=>a+m.total,ad.total);
-    $("on").textContent=`${plural(ms.reduce((a,m)=>a+m.n,ad.n))}. ${money(tot-cut)} para a oficina e ${money(cut)} para os mecânicos.`;
+    const mec=ms.reduce((a,m)=>a+share(m.profit),0),spent=ms.reduce((a,m)=>a+m.cost,ad.cost),profit=ms.reduce((a,m)=>a+m.total,ad.total)-spent;
+    $("on").textContent=`${plural(ms.reduce((a,m)=>a+m.n,ad.n))}. Custo ${money(spent)}, lucro ${cash(profit)}: ${cash(profit-mec)} para a oficina e ${money(mec)} para os mecânicos.`;
     payouts(po);$("logs").replaceChildren();addLogs(lg);
     const all=ad.n?[...ms,{name:"Admin",note:"Conta admin",active:true,...ad}].sort((a,b)=>b.total-a.total):ms;
     const max=Math.max(1,...all.map(m=>m.total));
@@ -302,20 +322,20 @@ const weekName=w=>{ // "2026-12-21" -> "21 a 27 de dezembro"
   return a.getMonth()===b.getMonth()?`${d} a ${b.getDate()} de ${mo(b)}`:`${d} de ${mo(a)} a ${b.getDate()} de ${mo(b)}`;
 };
 const td=(className,...k)=>el("td",{className},...k);
-$("pnote").textContent=`Cada mecânico recebe ${SHARE}% do que fatura. As semanas vão de segunda a domingo e pagam-se depois de fecharem.`;
+$("pnote").textContent=`Cada mecânico recebe ${SHARE}% do lucro, que é o que cobrou menos o custo das peças. As semanas vão de segunda a domingo e pagam-se depois de fecharem.`;
 function payouts({due}){
   $("ptab").hidden=!due.length;
   $("pay").querySelector(".none")?.remove();
   if(!due.length)$("ptab").after(none("Não há nada por pagar."));
   const rows=[],ok=due.filter(d=>d.closed);let w=null;
-  const sum=()=>{if(ok.length)rows.push(el("tr",{className:"tt"},td("","Total a pagar agora"),td("m",money(ok.reduce((a,d)=>a+d.billed,0))),td("m a",money(ok.reduce((a,d)=>a+d.amount,0))),td("do")))};
+  const sum=()=>{if(ok.length)rows.push(el("tr",{className:"tt"},td("","Total a pagar agora"),td("m",money(ok.reduce((a,d)=>a+d.profit,0))),td("m a",money(ok.reduce((a,d)=>a+d.amount,0))),td("do")))};
   for(const d of due){
     if(d.week!==w){
       if(!d.closed)sum();
       w=d.week;rows.push(el("tr",{className:"wk"},el("td",{colSpan:4,textContent:(d.closed?"Semana de ":"Semana em curso, ")+weekName(w)+(d.closed?"":". Paga-se a partir de segunda-feira.")})));
     }
-    rows.push(el("tr",{},td("",d.name,el("small",{textContent:plural(d.n)+(d.deleted?", conta eliminada":"")})),td("m",money(d.billed)),td("m a",money(d.amount)),
-      td("do",...(d.closed?[el("button",{type:"button",className:"btn",textContent:"Marcar como pago",onclick:()=>ask({title:`Pagar ${money(d.amount)} a ${d.name}`,text:`Semana de ${weekName(d.week)}: ${SHARE}% de ${money(d.billed)} (${plural(d.n)}). Entrega o dinheiro no jogo e confirma aqui.`,ok:"Marcar como pago",go:()=>act("pay",{id:d.id,week:d.week,billed:d.billed},"Pagamento a "+d.name+" registado.")})})]:[]))));
+    rows.push(el("tr",{},td("",d.name,el("small",{textContent:plural(d.n)+(d.deleted?", conta eliminada":"")})),td("m",money(d.profit),el("small",{textContent:"de "+money(d.billed)+" faturados"})),td("m a",money(d.amount)),
+      td("do",...(d.closed?[el("button",{type:"button",className:"btn",textContent:"Marcar como pago",onclick:()=>ask({title:`Pagar ${money(d.amount)} a ${d.name}`,text:`Semana de ${weekName(d.week)}: ${SHARE}% de ${money(d.profit)} de lucro (${plural(d.n)}, ${money(d.billed)} faturados). Entrega o dinheiro no jogo e confirma aqui.`,ok:"Marcar como pago",go:()=>act("pay",{id:d.id,week:d.week,billed:d.billed,amount:d.amount},"Pagamento a "+d.name+" registado.")})})]:[]))));
   }
   if(due.every(d=>d.closed))sum();
   $("pdue").replaceChildren(...rows);

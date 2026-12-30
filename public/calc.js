@@ -1,7 +1,12 @@
 // Preços originais. O admin muda-os no separador Preços; os que ele mudou ficam na base de dados.
 // Este ficheiro é usado pela página e pelo servidor, por isso os totais batem sempre certo.
-export const SHARE=50; // percentagem do que fatura que o mecânico recebe
+export const SHARE=50; // percentagem do lucro que o mecânico recebe
 export const share=n=>Math.round(n*SHARE/100);
+// Divide o lucro (cobrado menos custo). Se der prejuízo, o mecânico recebe 0.
+export const split=(total,cost)=>{const profit=total-cost,mec=share(Math.max(0,profit));return{profit,mec,shop:profit-mec}};
+export const COST={}; // "motor.1" -> custo. null = por preencher, e conta como 0
+// list: [nome, chave do custo, quantidade]
+const spend=list=>{const r={cost:0,missing:[]};for(const[n,k,q]of list)COST[k]===null?r.missing.push(n):r.cost+=COST[k]*q;return r};
 export const LEVELS={
   mec:[["motor","Motor",[60000,100000,145000,190000]],["freios","Freios",[50000,60000,70000]],["transm","Transmissão",[50000,60000,70000]],["susp","Suspensão",[40000,50000,60000,70000]],["turbo","Turbo",[50000]]],
   bli:[["carro","Blindagem do carro",[60000,120000,180000,240000,300000]]]
@@ -54,7 +59,10 @@ export function calc(s){
   const saved=pieces-lines.reduce((a,l)=>a+l[1],0);
   if(s.kit)lines.push(["Kit de nitro",s.kitP]);
   if(s.bot)lines.push([s.bot+" × botija de nitro",s.bot*s.botP]);
-  return{lines,tip,saved,total:lines.reduce((a,l)=>a+l[1],0)};
+  const used=Object.keys(P).filter(id=>s.sel[id]).map(id=>[label(id),id+"."+s.sel[id],1]);
+  if(s.kit)used.push(["Kit de nitro","kit.1",1]);
+  if(s.bot)used.push(["Botija de nitro","bot.1",s.bot]);
+  return{lines,tip,saved,total:lines.reduce((a,l)=>a+l[1],0),...spend(used)};
 }
 
 // Artigos da loja: [id, nome, preço mínimo, preço máximo]. Mínimo igual ao máximo = preço fixo. Fora destes limites o servidor do jogo dá ban.
@@ -72,7 +80,7 @@ export function cleanSale(d){
 }
 export function calcSale(v){
   const lines=GOODS.filter(([id])=>v[id].q).map(([id,n])=>[v[id].q+" × "+n+" a "+money(v[id].p),v[id].q*v[id].p]);
-  return{lines,total:lines.reduce((a,l)=>a+l[1],0)};
+  return{lines,total:lines.reduce((a,l)=>a+l[1],0),...spend(GOODS.filter(([id])=>v[id].q).map(([id,n])=>[n,id+".1",v[id].q]))};
 }
 
 /* ---------- Preços editáveis ---------- */
@@ -88,9 +96,18 @@ export const PRICES=[
   {t:"Nitro",r:[range("kit","Kit de nitro"),range("bot","Botija de nitro")]},
   {t:"Desmanche",r:GOODS.map(([id,n])=>range(id,n))}
 ];
-const KEYS=PRICES.flatMap(g=>g.r.flatMap(r=>r.f.map(f=>f[0])));
+const costRow=(id,n,c=1)=>({n,f:Array.from({length:c},(_,i)=>["cost."+id+"."+(i+1),c>1?"Nível "+(i+1):""])});
+export const COSTS=[
+  ...Object.keys(G).map(g=>({t:"Custo: "+G[g],r:[...(LEVELS[g]||[]),...ITEMS[g].map(([id,n])=>[id,n,[0]])].map(([id,n,p])=>costRow(id,n,p.length))})),
+  {t:"Custo: Nitro",r:[costRow("kit","Kit de nitro"),costRow("bot","Botija de nitro")]},
+  {t:"Custo: Desmanche",r:GOODS.map(([id,n])=>costRow(id,n))}
+];
+for(const g of COSTS)for(const r of g.r)for(const[k]of r.f)COST[k.slice(5)]=null;
+export const isCost=k=>k.startsWith("cost.");
+const KEYS=[...PRICES,...COSTS].flatMap(g=>g.r.flatMap(r=>r.f.map(f=>f[0])));
 const slot=k=>{ // onde vive cada preço: [objeto, campo]
   const[a,b]=k.split(".");
+  if(a==="cost")return[COST,k.slice(5)];
   if(a==="pack")return[[...PACKS,ALL].find(p=>p.id===b),"v"];
   if(a==="kit"||a==="bot")return[a==="kit"?KIT:BOT,b];
   const g=GOODS.find(x=>x[0]===a);
@@ -108,6 +125,10 @@ export function checkPrices(m){
   const all={...ORIGINAL,...m};
   for(const k in m){
     if(!KEYS.includes(k))return"Preço desconhecido.";
+    if(isCost(k)){
+      if(m[k]!==null&&(!Number.isInteger(m[k])||m[k]<0||m[k]>999999999))return"Cada custo tem de ser um número entre 0 e 999.999.999, ou ficar em branco.";
+      continue;
+    }
     if(!Number.isInteger(m[k])||m[k]<1||m[k]>999999999)return"Cada preço tem de ser um número entre 1 e 999.999.999.";
   }
   for(const g of PRICES)for(const r of g.r)if(r.f[0][0].endsWith(".min")&&all[r.f[0][0]]>all[r.f[1][0]])return r.n+": o mínimo não pode ser maior do que o máximo.";

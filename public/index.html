@@ -60,6 +60,7 @@
 <div class="foot">
 <p class="save" id="save"></p>
 <output class="sum" id="tot"></output>
+<div class="cut" id="cut" hidden></div>
 <button type="button" class="cta" id="reg">Registar serviço</button>
 <div class="act"><button type="button" id="copy">Copiar</button><button type="button" id="clear">Limpar</button></div>
 <textarea id="txt" hidden readonly aria-label="Texto para copiar"></textarea>
@@ -78,6 +79,7 @@
 <ul class="lines" id="vlines"></ul>
 <div class="foot">
 <output class="sum" id="vtot"></output>
+<div class="cut" id="vcut" hidden></div>
 <button type="button" class="cta" id="vreg">Registar venda</button>
 <div class="act"><button type="button" id="vcopy">Copiar</button><button type="button" id="vclear">Limpar</button></div>
 <textarea id="vtxt" hidden readonly aria-label="Texto para copiar"></textarea>
@@ -92,7 +94,7 @@
 </main>
 
 <main id="prices" hidden>
-<div class="band"><h1>Preços</h1><p>Os preços novos valem para toda a gente assim que guardas. Os serviços já registados ficam com o valor antigo.</p></div>
+<div class="band"><h1>Preços</h1><p>Os preços novos valem para toda a gente assim que guardas. Os serviços já registados ficam com o valor antigo. Os custos estão no fim da lista e servem para calcular o lucro.</p></div>
 <form id="pform" novalidate><div class="page" id="plist"></div>
 <div class="savebar" id="psave" hidden><p id="pcount" role="status"></p><button type="button" id="preset">Anular</button><button class="cta" id="pgo">Guardar preços</button></div></form>
 </main>
@@ -102,7 +104,7 @@
 <div class="per" id="per" role="group" aria-label="Período"></div></div>
 <div class="page">
 <section id="pay"><h2>Pagar aos mecânicos</h2><p class="note" id="pnote"></p>
-<table id="ptab"><thead><tr><th scope="col">Mecânico</th><th scope="col">Faturou</th><th scope="col">A pagar</th><th><span class="sr">Ação</span></th></tr></thead><tbody id="pdue"></tbody></table>
+<table id="ptab"><thead><tr><th scope="col">Mecânico</th><th scope="col">Lucro</th><th scope="col">A pagar</th><th><span class="sr">Ação</span></th></tr></thead><tbody id="pdue"></tbody></table>
 </section>
 <section id="hist"><h2>Registo de pagamentos</h2><p class="note">Fica guardado quem marcou, quando e quanto, mesmo que o pagamento seja anulado.</p>
 <table id="ltab"><thead><tr><th scope="col">Quando</th><th scope="col">Mecânico</th><th scope="col">Semana</th><th scope="col">Quem marcou</th><th scope="col">Valor</th><th><span class="sr">Ação</span></th></tr></thead><tbody id="logs"></tbody></table>

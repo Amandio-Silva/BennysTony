@@ -2,6 +2,7 @@ import pg from "pg";
 import {randomBytes,scrypt,timingSafeEqual,createHash} from "node:crypto";
 import {promisify} from "node:util";
 import {calc,clean,calcSale,cleanSale,share,setPrices,checkPrices} from "../public/calc.js";
+import {COSTS} from "../lib/costs.js";
 
 pg.types.setTypeParser(20,Number); // bigint
 const {DATABASE_URL,POSTGRES_URL,ADMIN_USER="",ADMIN_PASSWORD=""}=process.env;
@@ -28,6 +29,7 @@ create index if not exists jobs_mech on jobs(mechanic_id,created_at);
 create table if not exists payments(id serial primary key,mechanic_id int not null references mechanics(id),billed bigint not null,amount bigint not null,created_at timestamptz not null default now());
 alter table jobs add column if not exists payment_id int references payments(id) on delete set null;
 alter table payments add column if not exists week date;
+alter table jobs add column if not exists cost bigint; -- vazio = serviço anterior à divisão do lucro, conta tudo como lucro
 create table if not exists logs(id serial primary key,at timestamptz not null default now(),who text not null,action text not null,payment_id int not null,mechanic text not null,week date,jobs int not null,amount bigint not null);
 insert into logs(at,who,action,payment_id,mechanic,jobs,amount) select p.created_at,'Admin','pago',p.id,m.name,(select count(*) from jobs where payment_id=p.id),p.amount from payments p join mechanics m on m.id=p.mechanic_id where not exists(select 1 from logs l where l.payment_id=p.id);
 create table if not exists prices(id int primary key check(id=1),data jsonb not null);
@@ -68,8 +70,10 @@ const username=v=>{const u=str(v,40).toLowerCase();if(!/^[a-z0-9._-]{3,30}$/.tes
 
 // Semana de segunda a domingo, na hora de Lisboa. Devolve o dia da segunda-feira.
 const week=c=>`date_trunc('week',${c} at time zone 'Europe/Lisbon')::date`;
-const JOB="j.id,j.lines,j.total,j.created_at";
-const prices=async()=>(await q("select data from prices where id=1"))[0].data;
+const JOB="j.id,j.lines,j.total,j.cost,j.mechanic_id,j.created_at";
+// Lucro de cada serviço. Um serviço com prejuízo não desconta nos outros.
+const PROFIT="greatest(j.total-coalesce(j.cost,0),0)";
+const prices=async()=>({...COSTS,...(await q("select data from prices where id=1"))[0].data});
 const R={
   async "GET me"(c){return{prices:c.me?await prices():{},me:c.me&&{role:c.me.role,name:c.me.name}}},
   async "POST login"({b,req,res}){
@@ -112,20 +116,20 @@ const R={
     const c=b.sale?calcSale(cleanSale(b.sale)):calc(clean(b.s));
     if(!c.lines.length)throw new Err(400,"Escolhe pelo menos um artigo.");
     if(c.total!==b.total)throw new Err(409,"Os preços mudaram. Confirma o novo total e regista outra vez.");
-    await q("insert into jobs(ref,mechanic_id,lines,total) values($1,$2,$3,$4) on conflict(ref) do nothing",
-      [b.ref,me.id,JSON.stringify(c.lines.map(l=>[l[0],l[1]])),c.total]);
+    await q("insert into jobs(ref,mechanic_id,lines,total,cost) values($1,$2,$3,$4,$5) on conflict(ref) do nothing",
+      [b.ref,me.id,JSON.stringify(c.lines.map(l=>[l[0],l[1]])),c.total,c.cost]);
     return{total:c.total};
   },
   async "GET mine"({me,p}){
     const[t]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total from jobs where mechanic_id is not distinct from $1::int and created_at>=coalesce($2::timestamptz,'-infinity')",[me.id,date(p.get("from"))]);
-    const[d]=await q("select coalesce(sum(total),0)::bigint due from jobs where mechanic_id=$1 and payment_id is null",[me.id]);
+    const[d]=await q(`select coalesce(sum(${PROFIT}),0)::bigint due from jobs j where mechanic_id=$1 and payment_id is null`,[me.id]);
     return{...t,due:me.role==="mec"?share(d.due):null,jobs:await q(`select ${JOB} from jobs j where mechanic_id is not distinct from $1::int order by j.id desc limit 20`,[me.id])};
   },
   // Admin
   async "GET overview"({p}){
     const from=date(p.get("from"));
-    const[admin]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total from jobs where mechanic_id is null and created_at>=coalesce($1::timestamptz,'-infinity')",[from]);
-    return{admin,mechanics:await q("select m.id,m.name,m.username,m.active,m.deleted,count(j.id)::int n,coalesce(sum(j.total),0)::bigint total from mechanics m left join jobs j on j.mechanic_id=m.id and j.created_at>=coalesce($1::timestamptz,'-infinity') group by m.id having not m.deleted or count(j.id)>0 order by total desc,m.name",[from])};
+    const[admin]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total,coalesce(sum(cost),0)::bigint cost from jobs where mechanic_id is null and created_at>=coalesce($1::timestamptz,'-infinity')",[from]);
+    return{admin,mechanics:await q(`select m.id,m.name,m.username,m.active,m.deleted,count(j.id)::int n,coalesce(sum(j.total),0)::bigint total,coalesce(sum(j.cost),0)::bigint cost,coalesce(sum(${PROFIT}),0)::bigint profit from mechanics m left join jobs j on j.mechanic_id=m.id and j.created_at>=coalesce($1::timestamptz,'-infinity') group by m.id having not m.deleted or count(j.id)>0 order by total desc,m.name`,[from])};
   },
   async "GET jobs"({p}){
     const m=p.get("mech"),bf=p.get("before");
@@ -134,8 +138,8 @@ const R={
     return{jobs:jobs.slice(0,50),more:jobs.length>50};
   },
   async "GET payouts"(){
-    const due=await q(`select m.id,m.name,m.deleted,${week("j.created_at")}::text week,${week("j.created_at")}<${week("now()")} closed,count(*)::int n,sum(j.total)::bigint billed from jobs j join mechanics m on m.id=j.mechanic_id where j.payment_id is null group by m.id,${week("j.created_at")} order by closed desc,week,billed desc,m.name`);
-    return{due:due.map(d=>({...d,amount:share(d.billed)}))};
+    const due=await q(`select m.id,m.name,m.deleted,${week("j.created_at")}::text week,${week("j.created_at")}<${week("now()")} closed,count(*)::int n,sum(j.total)::bigint billed,sum(${PROFIT})::bigint profit from jobs j join mechanics m on m.id=j.mechanic_id where j.payment_id is null group by m.id,${week("j.created_at")} order by closed desc,week,billed desc,m.name`);
+    return{due:due.map(d=>({...d,amount:share(d.profit)}))};
   },
   async "GET logs"({p}){
     const bf=p.get("before");
@@ -148,12 +152,12 @@ const R={
     if(!/^\d{4}-\d\d-\d\d$/.test(w))throw new Err(400,"Pedido inválido.");
     await tx(async q=>{
       const[k]=await q("select name from mechanics where id=$1 for update",[m]);
-      const jobs=await q(`select id,total from jobs where mechanic_id=$1 and payment_id is null and ${week("created_at")}::text=$2 and ${week("created_at")}<${week("now()")} for update`,[m,w]);
-      const billed=jobs.reduce((a,j)=>a+j.total,0);
-      if(!jobs.length||billed!==b.billed)throw new Err(409,"O valor mudou entretanto. Fecha esta janela e atualiza a página.");
-      const[p]=await q("insert into payments(mechanic_id,billed,amount,week) values($1,$2,$3,$4) returning id",[m,billed,share(billed),w]);
+      const jobs=await q(`select j.id,j.total,${PROFIT} profit from jobs j where mechanic_id=$1 and payment_id is null and ${week("created_at")}::text=$2 and ${week("created_at")}<${week("now()")} for update`,[m,w]);
+      const billed=jobs.reduce((a,j)=>a+j.total,0),amount=share(jobs.reduce((a,j)=>a+j.profit,0));
+      if(!jobs.length||billed!==b.billed||amount!==b.amount)throw new Err(409,"O valor mudou entretanto. Fecha esta janela e atualiza a página.");
+      const[p]=await q("insert into payments(mechanic_id,billed,amount,week) values($1,$2,$3,$4) returning id",[m,billed,amount,w]);
       await q("update jobs set payment_id=$1 where id=any($2::int[])",[p.id,jobs.map(j=>j.id)]);
-      await q("insert into logs(who,action,payment_id,mechanic,week,jobs,amount) values($1,'pago',$2,$3,$4,$5,$6)",[me.name,p.id,k.name,w,jobs.length,share(billed)]);
+      await q("insert into logs(who,action,payment_id,mechanic,week,jobs,amount) values($1,'pago',$2,$3,$4,$5,$6)",[me.name,p.id,k.name,w,jobs.length,amount]);
     });
     return{};
   },
@@ -172,7 +176,7 @@ const R={
       const[{data}]=await q("select data from prices where id=1 for update"),next={...data,...ch},bad=checkPrices(next);
       if(bad)throw new Err(400,bad);
       await q("update prices set data=$1 where id=1",[JSON.stringify(next)]);
-      return{prices:next};
+      return{prices:{...COSTS,...next}};
     });
   },
   async "POST mechanic"({b}){
