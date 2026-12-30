@@ -14,7 +14,8 @@ const SCHEMA=`begin;
 select pg_advisory_xact_lock(727274);
 create table if not exists mechanics(id serial primary key,name text not null,username text not null unique,pass text not null,active boolean not null default true,created_at timestamptz not null default now());
 create table if not exists sessions(token text primary key,mechanic_id int references mechanics(id) on delete cascade,admin_fp text,expires_at timestamptz not null);
-create table if not exists jobs(id serial primary key,ref uuid not null unique,mechanic_id int not null references mechanics(id),client text not null,lines jsonb not null,discount int not null,off bigint not null,total bigint not null,created_at timestamptz not null default now());
+create table if not exists jobs(id serial primary key,ref uuid not null unique,mechanic_id int references mechanics(id),client text not null,lines jsonb not null,discount int not null,off bigint not null,total bigint not null,created_at timestamptz not null default now());
+alter table jobs alter column mechanic_id drop not null; -- vazio = serviço feito pelo admin
 create index if not exists jobs_mech on jobs(mechanic_id,created_at);
 create table if not exists attempts(key text not null,at timestamptz not null default now());
 create index if not exists attempts_key on attempts(key,at);
@@ -41,7 +42,7 @@ async function who(req){
   if(!t)return null;
   const[r]=await q("select s.admin_fp,m.id,m.name,m.active from sessions s left join mechanics m on m.id=s.mechanic_id where s.token=$1 and s.expires_at>now()",[sha(t)]);
   if(!r)return null;
-  if(r.admin_fp)return r.admin_fp===adminFp()?{role:"admin",name:ADMIN_USER}:null;
+  if(r.admin_fp)return r.admin_fp===adminFp()?{role:"admin",id:null,name:ADMIN_USER}:null;
   return r.active?{role:"mec",id:r.id,name:r.name}:null;
 }
 const str=(v,max)=>typeof v==="string"?v.trim().slice(0,max):"";
@@ -83,7 +84,7 @@ const R={
     res.setHeader("Set-Cookie",cookie("",0));
     return{};
   },
-  // Mecânico
+  // Mecânico e admin
   async "POST job"({me,b}){
     if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(b.ref))throw new Err(400,"Pedido inválido.");
     const s=clean(b.s),c=calc(s);
@@ -94,17 +95,19 @@ const R={
     return{total:c.total};
   },
   async "GET mine"({me,p}){
-    const[t]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total from jobs where mechanic_id=$1 and created_at>=coalesce($2::timestamptz,'-infinity')",[me.id,date(p.get("from"))]);
-    return{...t,jobs:await q(`select ${JOB} from jobs j where mechanic_id=$1 order by j.id desc limit 20`,[me.id])};
+    const[t]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total from jobs where mechanic_id is not distinct from $1::int and created_at>=coalesce($2::timestamptz,'-infinity')",[me.id,date(p.get("from"))]);
+    return{...t,jobs:await q(`select ${JOB} from jobs j where mechanic_id is not distinct from $1::int order by j.id desc limit 20`,[me.id])};
   },
   // Admin
   async "GET overview"({p}){
-    return{mechanics:await q("select m.id,m.name,m.username,m.active,count(j.id)::int n,coalesce(sum(j.total),0)::bigint total from mechanics m left join jobs j on j.mechanic_id=m.id and j.created_at>=coalesce($1::timestamptz,'-infinity') group by m.id order by total desc,m.name",[date(p.get("from"))])};
+    const from=date(p.get("from"));
+    const[admin]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total from jobs where mechanic_id is null and created_at>=coalesce($1::timestamptz,'-infinity')",[from]);
+    return{admin,mechanics:await q("select m.id,m.name,m.username,m.active,count(j.id)::int n,coalesce(sum(j.total),0)::bigint total from mechanics m left join jobs j on j.mechanic_id=m.id and j.created_at>=coalesce($1::timestamptz,'-infinity') group by m.id order by total desc,m.name",[from])};
   },
   async "GET jobs"({p}){
     const m=p.get("mech"),bf=p.get("before");
-    const jobs=await q(`select ${JOB},m.name mechanic from jobs j join mechanics m on m.id=j.mechanic_id where j.created_at>=coalesce($1::timestamptz,'-infinity') and ($2::int is null or m.id=$2) and ($3::int is null or j.id<$3) order by j.id desc limit 51`,
-      [date(p.get("from")),m?id(m):null,bf?id(bf):null]);
+    const jobs=await q(`select ${JOB},coalesce(m.name,'Admin') mechanic from jobs j left join mechanics m on m.id=j.mechanic_id where j.created_at>=coalesce($1::timestamptz,'-infinity') and ($2::int is null or coalesce(m.id,0)=$2) and ($3::int is null or j.id<$3) order by j.id desc limit 51`,
+      [date(p.get("from")),m==="0"?0:m?id(m):null,bf?id(bf):null]);
     return{jobs:jobs.slice(0,50),more:jobs.length>50};
   },
   async "POST mechanic"({b}){
@@ -129,7 +132,7 @@ const R={
   },
   async "POST deljob"({b}){await q("delete from jobs where id=$1",[id(b.id)]);return{}}
 };
-const NEED={"GET me":null,"POST login":null,"POST logout":null,"POST job":"mec","GET mine":"mec"}; // o resto é só admin
+const NEED={"GET me":null,"POST login":null,"POST logout":null,"POST job":"any","GET mine":"any"}; // o resto é só admin
 
 export default async function handler(req,res){
   let code=200,out;
@@ -147,7 +150,7 @@ export default async function handler(req,res){
     await init();
     const need=key in NEED?NEED[key]:"admin",me=await who(req);
     if(need&&!me)throw new Err(401,"A sessão terminou. Entra outra vez.");
-    if(need&&me.role!==need)throw new Err(403,"Sem permissão.");
+    if(need&&need!=="any"&&me.role!==need)throw new Err(403,"Sem permissão.");
     out=await R[key]({req,res,p,b,me});
   }catch(e){
     if(e instanceof Err){code=e.code;out={error:e.message}}

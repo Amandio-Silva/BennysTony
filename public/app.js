@@ -17,14 +17,20 @@ async function api(r,body,params={}){
 function show(me,msg=""){
   $("wait").hidden=true;
   $("login").hidden=!!me;$("who").hidden=!me;
-  $("mec-view").hidden=me?.role!=="mec";$("admin").hidden=me?.role!=="admin";
   $("nome").textContent=me?.name||"";
-  $("sub").textContent=!me?"Oficina":me.role==="admin"?"Painel de admin":"Calculadora de preços";
   $("lmsg").textContent=msg;
   if(!me)for(const i of["mechs","ajobs","mjobs"])$(i).replaceChildren();
-  if(me?.role==="mec"){load();mine()}
-  if(me?.role==="admin")refresh();
+  $("troca").hidden=me?.role!=="admin";
+  view(!me?"":me.role==="admin"?"admin":"mec-view");
 }
+function view(v){
+  for(const i of["mec-view","admin"])$(i).hidden=i!==v;
+  $("sub").textContent=!v?"Oficina":v==="admin"?"Painel de admin":"Calculadora de preços";
+  $("troca").textContent=v==="admin"?"Calculadora":"Painel de admin";
+  if(v==="mec-view"){load();$("msg").textContent="";mine()}
+  if(v==="admin")refresh();
+}
+$("troca").onclick=()=>{if(!busy)view($("admin").hidden?"admin":"mec-view")};
 $("login").onsubmit=async e=>{
   e.preventDefault();
   const b=e.submitter;if(b)b.disabled=true;
@@ -129,14 +135,15 @@ async function refresh(keep){
   const my=++run,pr=range(),f=$("fmech").value;
   [...$("per").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===per));
   try{
-    const[{mechanics:ms},j]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr)]);
+    const[{mechanics:ms,admin:ad},j]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr)]);
     if(my!==run)return;
     if(!keep)say("");
-    $("otot").textContent=money(ms.reduce((a,m)=>a+m.total,0));
-    $("on").textContent=plural(ms.reduce((a,m)=>a+m.n,0));
-    const max=Math.max(1,...ms.map(m=>m.total));
+    $("otot").textContent=money(ms.reduce((a,m)=>a+m.total,ad.total));
+    $("on").textContent=plural(ms.reduce((a,m)=>a+m.n,ad.n));
+    const max=Math.max(1,ad.total,...ms.map(m=>m.total));
     $("mechs").replaceChildren(...(ms.length?ms.map(m=>mechRow(m,max)):[none("Ainda não há mecânicos. Cria a primeira conta em baixo.")]));
-    $("fmech").replaceChildren(el("option",{value:"",textContent:"Todos"}),...ms.map(m=>el("option",{value:m.id,textContent:m.name})));
+    if(ad.n)$("mechs").append(mechRow({name:"Admin",username:"serviços feitos na conta admin",active:true,...ad},max));
+    $("fmech").replaceChildren(el("option",{value:"",textContent:"Todos"}),el("option",{value:"0",textContent:"Admin"}),...ms.map(m=>el("option",{value:m.id,textContent:m.name})));
     $("fmech").value=f;
     $("ajobs").replaceChildren();jobs(j);
   }catch(x){if(my===run)say(x.message)}
@@ -158,7 +165,7 @@ function mechRow(m,max){
       i.focus();
     }}),
     el("button",{type:"button",className:"btn",textContent:m.active?"Desativar":"Ativar",onclick:()=>act("active",{id:m.id,active:!m.active},m.name+(m.active?" já não consegue entrar.":" já pode entrar."))}));
-  menu();
+  if(m.id)menu();
   return el("div",{className:"mech"+(m.active?"":" off")},el("b",{textContent:m.name}),el("b",{className:"v",textContent:money(m.total)}),
     el("small",{textContent:m.username+(m.active?"":" · desativado")}),el("small",{className:"n",textContent:plural(m.n)}),el("div",{className:"tr"},bar),ops);
 }
