@@ -22,7 +22,7 @@ Cada mecânico recebe 50% do que fatura. A percentagem é `SHARE`, em `public/ca
 
 ## Mudar preços
 
-Estão todos em `public/calc.js`. Os serviços já registados mantêm o preço antigo.
+Estão todos em `public/calc.js`: tunes em `LEVELS` e `ITEMS`, artigos da loja em `GOODS`. Os serviços já registados mantêm o preço antigo.
 
 ## Testar no computador
 

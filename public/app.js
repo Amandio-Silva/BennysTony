@@ -1,4 +1,4 @@
-import{LEVELS,ITEMS,KIT,BOT,P,PACKS,ALL,SHARE,share,empty,money,full,clean,calc}from"./calc.js";
+import{LEVELS,ITEMS,KIT,BOT,P,PACKS,ALL,SHARE,share,GOODS,GSTEP,GMAX,cleanSale,calcSale,empty,money,full,clean,calc}from"./calc.js";
 import{car,paint}from"./car.js";
 const $=i=>document.getElementById(i);
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
@@ -34,7 +34,7 @@ $("df").onsubmit=async e=>{
 };
 
 /* ---------- Sessão e navegação ---------- */
-const VIEWS={admin:[["admin","Painel"],["calc","Calculadora"]],mec:[["calc","Calculadora"],["mine","Serviços"]]};
+const VIEWS={admin:[["admin","Painel"],["calc","Tunes"],["sell","Vendas"]],mec:[["calc","Tunes"],["sell","Vendas"],["mine","Serviços"]]};
 $("lcar").innerHTML=car();$("car").innerHTML=car();
 paint($("lcar"),Object.fromEntries(Object.keys(P).map(k=>[k,k==="carro"||k==="ar"?0:4])),false);
 function show(me,msg=""){
@@ -44,10 +44,10 @@ function show(me,msg=""){
   if(!me){for(const i of["mechs","ajobs","mjobs","pdue","logs"])$(i).replaceChildren();return}
   const v=VIEWS[me.role];
   $("nav").replaceChildren(...v.map(([id,n])=>el("button",{type:"button",textContent:n,value:id,onclick:()=>view(id)})));
-  load();view(v[0][0]);
+  load();loadSale();view(v[0][0]);
 }
 function view(v){
-  for(const i of["calc","mine","admin"])$(i).hidden=i!==v;
+  for(const i of["calc","sell","mine","admin"])$(i).hidden=i!==v;
   for(const b of $("nav").children)b.value===v?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current");
   scrollTo(0,0);
   if(v==="mine")mine();
@@ -62,7 +62,7 @@ $("lform").onsubmit=async e=>{
 };
 $("sair").onclick=async()=>{
   try{await api("logout",{})}catch(x){return toast(x.message)}
-  try{localStorage.removeItem("bennys-calc")}catch{}
+  try{localStorage.removeItem("bennys-calc");localStorage.removeItem("bennys-vendas")}catch{}
   location.reload();
 };
 
@@ -97,7 +97,13 @@ for(const g in ITEMS)$(BOX[g]||g).innerHTML=(LEVELS[g]||[]).map(([id,n,p])=>p.le
 $("packs").innerHTML=[...PACKS,ALL].map(p=>`<button type="button" data-pack="${p.id}">${p.n}<b>${money(p.v)}</b></button>`).join("");
 Object.assign($("kitP"),KIT);Object.assign($("botP"),BOT);
 
-const text=()=>{const c=calc(s);return["**Benny's**",...c.lines.map(l=>"- "+l[0]+": "+money(l[1])),"**Total: "+money(c.total)+"**"].join("\n")};
+const text=c=>["**Benny's**",...c.lines.map(l=>"- "+l[0]+": "+money(l[1])),"**Total: "+money(c.total)+"**"].join("\n");
+async function copy(c,box){
+  const t=text(c);
+  try{await navigator.clipboard.writeText(t);toast("Copiado. Cola no Discord.")}
+  catch{box.value=t;box.hidden=false;box.select()}
+}
+const lineRows=(c,hint)=>c.lines.length?c.lines.map(([n,v])=>el("li",{},el("span",{textContent:n}),el("b",{textContent:money(v)}))):[el("li",{className:"hint",textContent:hint})];
 function draw(){
   document.querySelectorAll("[data-id]").forEach(b=>{
     const now=s.sel[b.dataset.id]||0,l=+b.dataset.l;
@@ -108,7 +114,7 @@ function draw(){
   $("kit").setAttribute("aria-pressed",!!s.kit);
   $("kitO").textContent=money(s.kitP);$("botO").textContent=money(s.botP);$("botQ").textContent=s.bot;
   const c=calc(s);
-  $("lines").replaceChildren(...(c.lines.length?c.lines.map(([n,v])=>el("li",{},el("span",{textContent:n}),el("b",{textContent:money(v)}))):[el("li",{className:"hint",textContent:"Escolhe peças na lista ou toca no carro."})]));
+  $("lines").replaceChildren(...lineRows(c,"Escolhe peças na lista ou toca no carro."));
   $("tot").textContent=$("tot2").textContent=money(c.total);
   $("save").textContent=c.tip?"O "+c.tip[0]+" fica "+money(c.tip[1])+" mais barato e inclui mais peças.":c.saved>0?"Poupa "+money(c.saved)+" com o pacote full.":"";
   $("txt").hidden=true;
@@ -140,11 +146,7 @@ $("botMenos").onclick=set(()=>s.bot=Math.max(0,s.bot-1));
 $("kitP").oninput=set(e=>s.kitP=+e.target.value);
 $("botP").oninput=set(e=>s.botP=+e.target.value);
 $("clear").onclick=()=>{if(busy)return;if(undo){s=undo;undo=null}else{undo=s;s=empty()}ref=null;fields();draw()};
-$("copy").onclick=async()=>{
-  const t=text();
-  try{await navigator.clipboard.writeText(t);toast("Copiado. Cola no Discord.")}
-  catch{$("txt").value=t;$("txt").hidden=false;$("txt").select()}
-};
+$("copy").onclick=()=>copy(calc(s),$("txt"));
 $("reg").onclick=$("reg2").onclick=async()=>{
   if(busy)return;
   busy=true;ref??=crypto.randomUUID();draw(); // repetir depois de uma falha não regista duas vezes
@@ -154,12 +156,58 @@ $("reg").onclick=$("reg2").onclick=async()=>{
     toast("Serviço de "+money(total)+" registado.");
   }catch(x){busy=false;draw();toast(x.message)}
 };
+
+/* ---------- Vendas ---------- */
+let v=cleanSale(),vundo=null,vref=null,vbusy=false;
+$("goods").innerHTML=GOODS.map(([id,n,min,max])=>`<div class="good" data-good="${id}"><h2>${n}</h2>
+${min===max?`<p class="fixed">Preço fixo <b>${money(min)}</b></p>`:`<div class="price"><label for="p-${id}">Preço por unidade <b></b></label><button type="button" data-to="${min}">Mínimo<b>${money(min)}</b></button><input type="range" id="p-${id}" min="${min}" max="${max}" step="${GSTEP}"><button type="button" data-to="${max}">Máximo<b>${money(max)}</b></button></div>`}
+<div class="qty"><button type="button" data-add="-1" aria-label="Menos um: ${n}">−</button><input type="number" inputmode="numeric" min="0" max="${GMAX}" aria-label="Quantidade de ${n}"><button type="button" data-add="1" aria-label="Mais um: ${n}">+</button></div></div>`).join("");
+function drawSale(){
+  for(const g of $("goods").children){
+    const{q,p}=v[g.dataset.good],i=g.querySelector("[type=number]");
+    g.classList.toggle("has",q>0);
+    if(i!==document.activeElement||+i.value!==q&&i.value!=="")i.value=q;
+    const r=g.querySelector("[type=range]");
+    if(r){r.value=p;g.querySelector("label b").textContent=money(p)}
+  }
+  const c=calcSale(v);
+  $("vlines").replaceChildren(...lineRows(c,"Põe a quantidade de cada artigo que vendeste."));
+  $("vtot").textContent=$("vtot2").textContent=money(c.total);
+  $("vtxt").hidden=true;
+  $("vreg").disabled=$("vreg2").disabled=vbusy||!c.total;
+  $("vreg").textContent=vbusy?"A registar…":"Registar venda";
+  $("vclear").textContent=vundo?"Anular":"Limpar";
+  try{localStorage.setItem("bennys-vendas",JSON.stringify(v))}catch{}
+}
+function loadSale(){try{v=cleanSale(JSON.parse(localStorage.getItem("bennys-vendas")))}catch{v=cleanSale()}vundo=vref=null;drawSale()}
+function setGood(t,f){if(!vbusy){f(v[t.closest(".good").dataset.good]);vundo=vref=null}drawSale()}
+const lim=n=>Math.min(GMAX,Math.max(0,Math.round(n)||0));
+$("goods").addEventListener("click",e=>{
+  const b=e.target.closest("button");
+  if(b)setGood(b,g=>b.dataset.to?g.p=+b.dataset.to:g.q=lim(g.q+ +b.dataset.add));
+});
+$("goods").addEventListener("input",e=>setGood(e.target,g=>e.target.type==="range"?g.p=+e.target.value:g.q=lim(+e.target.value)));
+$("goods").addEventListener("focusin",e=>e.target.type==="number"&&e.target.select());
+$("goods").addEventListener("focusout",e=>{if(e.target.type==="number")e.target.value=v[e.target.closest(".good").dataset.good].q});
+$("vclear").onclick=()=>{if(vbusy)return;if(vundo){v=vundo;vundo=null}else{vundo=v;v=cleanSale()}vref=null;drawSale()};
+$("vcopy").onclick=()=>copy(calcSale(v),$("vtxt"));
+$("vreg").onclick=$("vreg2").onclick=async()=>{
+  if(vbusy)return;
+  vbusy=true;vref??=crypto.randomUUID();drawSale();
+  try{
+    const{total}=await api("job",{ref:vref,sale:v,total:calcSale(v).total});
+    for(const k in v)v[k].q=0; // os preços ficam para a próxima venda
+    vundo=vref=null;vbusy=false;drawSale();
+    toast("Venda de "+money(total)+" registada.");
+  }catch(x){vbusy=false;drawSale();toast(x.message)}
+};
+
 async function mine(){
   try{
     const n=new Date(),d=await api("mine",null,{from:new Date(n.getFullYear(),n.getMonth(),1).toISOString()});
     big("mtot",d.total);$("mn").textContent=plural(d.n)+(d.due===null?"":`. Tens ${money(d.due)} por receber (${SHARE}% do que faturaste e ainda não foi pago).`);
     wipe($("mjobs"));
-    d.jobs.length?list($("mjobs"),d.jobs):$("mjobs").append(none("Ainda não registaste nenhum serviço. Faz o primeiro na calculadora."));
+    d.jobs.length?list($("mjobs"),d.jobs):$("mjobs").append(none("Ainda não registaste nenhum serviço. Começa em Tunes ou Vendas."));
   }catch(x){toast(x.message)}
 }
 

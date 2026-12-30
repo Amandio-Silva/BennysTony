@@ -34,7 +34,7 @@
 <button type="button" id="sair">Sair</button>
 </header>
 
-<main id="calc" hidden>
+<main class="calc" id="calc" hidden>
 <div class="work">
 <div class="stage" id="car"></div>
 <div class="packs" id="packs" role="group" aria-label="Pacotes full"></div>
@@ -54,18 +54,36 @@
 </div></section>
 </div>
 </div>
-<aside id="total" tabindex="-1">
+<aside class="side" id="total" tabindex="-1">
 <h2>Total</h2>
-<ul id="lines"></ul>
+<ul class="lines" id="lines"></ul>
 <div class="foot">
-<p id="save"></p>
+<p class="save" id="save"></p>
 <output class="sum" id="tot"></output>
 <button type="button" class="cta" id="reg">Registar serviço</button>
 <div class="act"><button type="button" id="copy">Copiar</button><button type="button" id="clear">Limpar</button></div>
 <textarea id="txt" hidden readonly aria-label="Texto para copiar"></textarea>
 </div>
 </aside>
-<div id="bar"><a href="#total"><span>Ver peças</span><output id="tot2"></output></a><button type="button" class="cta" id="reg2">Registar</button></div>
+<div class="mbar"><a href="#total"><span>Ver peças</span><output id="tot2"></output></a><button type="button" class="cta" id="reg2">Registar</button></div>
+</main>
+
+<main class="calc" id="sell" hidden>
+<div class="work">
+<div class="band"><h1>Vendas</h1><p>O preço só pode ficar entre o mínimo e o máximo da tabela. Fora disso dá ban.</p></div>
+<div class="shop" id="goods"></div>
+</div>
+<aside class="side" id="vtotal" tabindex="-1">
+<h2>Total</h2>
+<ul class="lines" id="vlines"></ul>
+<div class="foot">
+<output class="sum" id="vtot"></output>
+<button type="button" class="cta" id="vreg">Registar venda</button>
+<div class="act"><button type="button" id="vcopy">Copiar</button><button type="button" id="vclear">Limpar</button></div>
+<textarea id="vtxt" hidden readonly aria-label="Texto para copiar"></textarea>
+</div>
+</aside>
+<div class="mbar"><a href="#vtotal"><span>Ver artigos</span><output id="vtot2"></output></a><button type="button" class="cta" id="vreg2">Registar</button></div>
 </main>
 
 <main id="mine" hidden>

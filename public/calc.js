@@ -56,3 +56,19 @@ export function calc(s){
   if(s.bot)lines.push([s.bot+" × botija de nitro",s.bot*s.botP]);
   return{lines,tip,saved,total:lines.reduce((a,l)=>a+l[1],0)};
 }
+
+// Artigos da loja: [id, nome, preço mínimo, preço máximo]. Mínimo igual ao máximo = preço fixo. Fora destes limites o servidor do jogo dá ban.
+export const GOODS=[["lockpick","Lockpick",30000,50000],["furadeira","Furadeira",8000,12000],["pendrive","Pendrive",8000,10000],["pecabra","Pé de cabra",15000,25000],["c4","C4",30000,40000],["colete","Colete",60000,60000]];
+export const GSTEP=500,GMAX=999;
+export function cleanSale(d){
+  const v={};
+  for(const[id,,min,max]of GOODS){
+    const x=d?.[id],ok=(n,a,b,s)=>Number.isInteger(n)&&n>=a&&n<=b&&(n-a)%s===0;
+    v[id]={q:ok(x?.q,0,GMAX,1)?x.q:0,p:ok(x?.p,min,max,GSTEP)?x.p:max};
+  }
+  return v;
+}
+export function calcSale(v){
+  const lines=GOODS.filter(([id])=>v[id].q).map(([id,n])=>[v[id].q+" × "+n+" a "+money(v[id].p),v[id].q*v[id].p]);
+  return{lines,total:lines.reduce((a,l)=>a+l[1],0)};
+}

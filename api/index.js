@@ -1,7 +1,7 @@
 import pg from "pg";
 import {randomBytes,scrypt,timingSafeEqual,createHash} from "node:crypto";
 import {promisify} from "node:util";
-import {calc,clean,share} from "../public/calc.js";
+import {calc,clean,calcSale,cleanSale,share} from "../public/calc.js";
 
 pg.types.setTypeParser(20,Number); // bigint
 const {DATABASE_URL,POSTGRES_URL,ADMIN_USER="",ADMIN_PASSWORD=""}=process.env;
@@ -102,8 +102,8 @@ const R={
   // Mecânico e admin
   async "POST job"({me,b}){
     if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(b.ref))throw new Err(400,"Pedido inválido.");
-    const s=clean(b.s),c=calc(s);
-    if(!c.lines.length)throw new Err(400,"Escolhe pelo menos uma peça.");
+    const c=b.sale?calcSale(cleanSale(b.sale)):calc(clean(b.s));
+    if(!c.lines.length)throw new Err(400,"Escolhe pelo menos um artigo.");
     if(c.total!==b.total)throw new Err(409,"Os preços mudaram. Atualiza a página e confirma o total.");
     await q("insert into jobs(ref,mechanic_id,lines,total) values($1,$2,$3,$4) on conflict(ref) do nothing",
       [b.ref,me.id,JSON.stringify(c.lines.map(l=>[l[0],l[1]])),c.total]);
