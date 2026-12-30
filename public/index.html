@@ -76,11 +76,15 @@
 <main id="admin" hidden>
 <div class="band"><h1>Total da oficina</h1><output class="huge" id="otot"></output><p id="on"></p>
 <div class="per" id="per" role="group" aria-label="Período"></div></div>
-<div class="page cols">
+<div class="page">
+<section id="pay"><h2>Pagar aos mecânicos</h2><p class="note" id="pnote"></p>
+<table id="ptab"><thead><tr><th scope="col">Mecânico</th><th scope="col">Faturou</th><th scope="col">A pagar</th><th><span class="sr">Ação</span></th></tr></thead><tbody id="pdue"></tbody><tfoot id="pfoot"></tfoot></table>
+<details id="phist"><summary>Pagamentos feitos</summary><div id="pdone"></div></details></section>
+<div class="cols">
 <section><div class="head"><h2>Mecânicos</h2><button type="button" class="btn" id="novo">Criar mecânico</button></div><div id="mechs"></div></section>
 <section><div class="head"><h2>Serviços</h2><select id="fmech" aria-label="Filtrar por mecânico"></select></div>
 <div id="ajobs"></div><button type="button" class="btn" id="more" hidden>Ver mais serviços</button></section>
-</div>
+</div></div>
 </main>
 </div>
 

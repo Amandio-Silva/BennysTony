@@ -146,6 +146,32 @@ textarea{width:100%;height:130px;margin-top:8px;font:15px/1.4 Archivo,Arial,sans
 #more{width:100%;margin-top:12px}
 select{max-width:200px}
 
+.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#pay{margin-bottom:48px}
+.note{margin-top:4px;color:var(--fog)}
+#ptab{width:100%;margin-top:12px;border-collapse:collapse}
+#ptab th{font-weight:550;color:var(--fog);font-size:14.5px;text-align:left;padding:8px 0}
+#ptab td{padding:10px 0;border-top:1px solid #24262a}
+#ptab td:first-child{font-weight:700;font-size:18px;overflow-wrap:anywhere}
+#ptab td small{display:block;font-weight:400;font-size:14.5px;color:var(--fog)}
+#ptab .m,#ptab th:nth-child(2),#ptab th:nth-child(3){text-align:right;white-space:nowrap}
+#ptab .a{font-size:20px;font-weight:800;font-stretch:108%}
+#ptab td:last-child{text-align:right}
+#ptab tfoot td{border-top:2px solid #fff}
+#ptab .btn{background:#fff;color:#000;border-color:#fff;font-weight:650}#ptab .btn:hover{background:#d9dade}
+#phist{margin-top:10px}#phist>summary{display:inline-block;padding:10px 0;cursor:pointer;font-weight:600;color:var(--fog)}#phist>summary:hover{color:#fff}
+.paid{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 16px;align-items:center;padding:8px 0;border-top:1px solid #24262a}
+.paid small{display:block;color:var(--fog);font-size:14.5px}
+@media(max-width:619px){
+#ptab,#ptab tbody,#ptab tfoot{display:block}#ptab thead{display:none}
+#ptab tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;border-top:1px solid #24262a}
+#ptab tfoot tr{border-top:2px solid #fff}
+#ptab td{border:0!important;padding:0}
+#ptab td:nth-child(3){grid-area:1/2;align-self:center}
+#ptab td:nth-child(2){grid-area:2/1;text-align:left;color:var(--fog);font-size:14.5px}#ptab td:nth-child(2)::before{content:"Faturou "}
+#ptab td:last-child{grid-area:3/1/4/3}#ptab td:last-child:empty{display:none}#ptab .btn{width:100%;min-height:44px;margin-top:8px}
+}
+
 /* Avisos e janelas */
 #toast{position:fixed;z-index:9;left:50%;bottom:96px;translate:-50% 0;max-width:calc(100vw - 32px);width:max-content;padding:12px 18px;background:#fff;color:#000;font-weight:650;border-radius:3px;box-shadow:0 0 0 3px #000}
 #toast:empty{display:none}

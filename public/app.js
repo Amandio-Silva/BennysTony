@@ -1,4 +1,4 @@
-import{LEVELS,ITEMS,KIT,BOT,P,PACKS,ALL,empty,money,full,clean,calc}from"./calc.js";
+import{LEVELS,ITEMS,KIT,BOT,P,PACKS,ALL,SHARE,share,empty,money,full,clean,calc}from"./calc.js";
 import{car,paint}from"./car.js";
 const $=i=>document.getElementById(i);
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
@@ -41,7 +41,7 @@ function show(me,msg=""){
   $("wait").hidden=true;$("login").hidden=!!me;$("app").hidden=!me;
   $("lmsg").textContent=msg;$("nome").textContent=me?.name||"";
   if($("dlg").open)$("dlg").close();
-  if(!me){for(const i of["mechs","ajobs","mjobs"])$(i).replaceChildren();return}
+  if(!me){for(const i of["mechs","ajobs","mjobs","pdue","pfoot","pdone"])$(i).replaceChildren();return}
   const v=VIEWS[me.role];
   $("nav").replaceChildren(...v.map(([id,n])=>el("button",{type:"button",textContent:n,value:id,onclick:()=>view(id)})));
   load();view(v[0][0]);
@@ -157,7 +157,7 @@ $("reg").onclick=$("reg2").onclick=async()=>{
 async function mine(){
   try{
     const n=new Date(),d=await api("mine",null,{from:new Date(n.getFullYear(),n.getMonth(),1).toISOString()});
-    big("mtot",d.total);$("mn").textContent=plural(d.n);
+    big("mtot",d.total);$("mn").textContent=plural(d.n)+(d.due===null?"":`. Tens ${money(d.due)} por receber (${SHARE}% do que faturaste e ainda não foi pago).`);
     wipe($("mjobs"));
     d.jobs.length?list($("mjobs"),d.jobs):$("mjobs").append(none("Ainda não registaste nenhum serviço. Faz o primeiro na calculadora."));
   }catch(x){toast(x.message)}
@@ -173,10 +173,12 @@ async function refresh(){
   const my=++seq,pr=range(),f=$("fmech").value;
   [...$("per").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===per));
   try{
-    const[{mechanics:ms,admin:ad},j]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr)]);
+    const[{mechanics:ms,admin:ad},j,po]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr),api("payouts")]);
     if(my!==seq)return;
     big("otot",ms.reduce((a,m)=>a+m.total,ad.total));
-    $("on").textContent=plural(ms.reduce((a,m)=>a+m.n,ad.n));
+    const cut=ms.reduce((a,m)=>a+share(m.total),0),tot=ms.reduce((a,m)=>a+m.total,ad.total);
+    $("on").textContent=`${plural(ms.reduce((a,m)=>a+m.n,ad.n))}. ${money(tot-cut)} para a oficina e ${money(cut)} para os mecânicos.`;
+    payouts(po);
     const all=ad.n?[...ms,{name:"Admin",note:"Conta admin",active:true,...ad}].sort((a,b)=>b.total-a.total):ms;
     const max=Math.max(1,...all.map(m=>m.total));
     $("mechs").replaceChildren(...all.map(m=>mechRow(m,max)));
@@ -192,6 +194,21 @@ async function refresh(){
 function jobs(j){list($("ajobs"),j.jobs,del);last=j.jobs.at(-1)?.id;$("more").hidden=!j.more}
 const act=async(r,b,ok)=>{await api(r,b);toast(ok);refresh()};
 const del=j=>ask({title:"Apagar serviço",text:`${j.mechanic}, ${money(j.total)}. Sai do total da oficina e não dá para recuperar.`,ok:"Apagar serviço",go:()=>act("deljob",{id:j.id},"Serviço apagado.")});
+const full2=d=>new Date(d).toLocaleString("pt-PT",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"});
+$("pnote").textContent=`Cada mecânico recebe ${SHARE}% do que fatura. A tabela junta tudo o que ainda não foi pago, de qualquer data.`;
+function payouts({due,done}){
+  const td=(className,...k)=>el("td",{className},...k);
+  $("ptab").hidden=!due.length;
+  $("pay").querySelector(".none")?.remove();
+  if(!due.length)$("ptab").after(none("Não há nada por pagar."));
+  $("pdue").replaceChildren(...due.map(d=>el("tr",{},td("",d.name,el("small",{textContent:plural(d.n)+(d.deleted?", conta eliminada":"")})),td("m",money(d.billed)),td("m a",money(d.amount)),
+    td("",el("button",{type:"button",className:"btn",textContent:"Marcar como pago",onclick:()=>ask({title:`Pagar ${money(d.amount)} a ${d.name}`,text:`É ${SHARE}% de ${money(d.billed)} (${plural(d.n)}). Entrega o dinheiro no jogo e confirma aqui.`,ok:"Marcar como pago",go:()=>act("pay",{id:d.id,upto:d.upto,billed:d.billed},"Pagamento a "+d.name+" registado.")})})))));
+  const sum=k=>money(due.reduce((a,d)=>a+d[k],0));
+  $("pfoot").replaceChildren(el("tr",{},td("","Total a pagar"),td("m",sum("billed")),td("m a",sum("amount")),td("")));
+  $("phist").hidden=!done.length;
+  $("pdone").replaceChildren(...done.map(p=>el("div",{className:"paid"},el("span",{},el("b",{textContent:p.name}),el("small",{textContent:full2(p.created_at)})),el("b",{textContent:money(p.amount)}),
+    el("button",{type:"button",className:"btn",textContent:"Anular",onclick:()=>ask({title:"Anular pagamento",text:`${p.name}, ${money(p.amount)}. Os serviços voltam a ficar por pagar.`,ok:"Anular pagamento",go:()=>act("unpay",{id:p.id},"Pagamento anulado.")})}))));
+}
 const PASS={minLength:8,maxLength:200};
 function mechRow(m,max){
   const i=el("i");i.style.width=m.total/max*100+"%";

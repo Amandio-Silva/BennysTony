@@ -1,5 +1,7 @@
 // Preços de venda. Para mudar um preço, altera só o número aqui.
 // Este ficheiro é usado pela página e pelo servidor, por isso os totais batem sempre certo.
+export const SHARE=50; // percentagem do que fatura que o mecânico recebe
+export const share=n=>Math.round(n*SHARE/100);
 export const LEVELS={
   mec:[["motor","Motor",[60000,100000,145000,190000]],["freios","Freios",[50000,60000,70000]],["transm","Transmissão",[50000,60000,70000]],["susp","Suspensão",[40000,50000,60000,70000]],["turbo","Turbo",[50000]]],
   bli:[["carro","Blindagem do carro",[60000,120000,180000,240000,300000]]]

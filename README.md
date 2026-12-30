@@ -16,6 +16,10 @@ As tabelas são criadas sozinhas. Cada `git push` para `main` publica uma versã
 
 A password do admin muda-se na Vercel, na variável `ADMIN_PASSWORD`, seguida de Redeploy. Nunca a ponhas no código.
 
+## Parte do mecânico
+
+Cada mecânico recebe 50% do que fatura. A percentagem é `SHARE`, em `public/calc.js`.
+
 ## Mudar preços
 
 Estão todos em `public/calc.js`. Os serviços já registados mantêm o preço antigo.

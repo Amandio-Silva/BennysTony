@@ -1,7 +1,7 @@
 import pg from "pg";
 import {randomBytes,scrypt,timingSafeEqual,createHash} from "node:crypto";
 import {promisify} from "node:util";
-import {calc,clean} from "../public/calc.js";
+import {calc,clean,share} from "../public/calc.js";
 
 pg.types.setTypeParser(20,Number); // bigint
 const {DATABASE_URL,POSTGRES_URL,ADMIN_USER="",ADMIN_PASSWORD=""}=process.env;
@@ -9,6 +9,13 @@ const url=DATABASE_URL||POSTGRES_URL;
 const pool=url&&new pg.Pool({connectionString:url,max:3,idleTimeoutMillis:5000,connectionTimeoutMillis:10000});
 if(pool)pool.on("error",e=>console.error("db",e.message));
 const q=async(t,v)=>(await pool.query(t,v)).rows;
+
+async function tx(f){
+  const c=await pool.connect();
+  try{await c.query("begin");const r=await f(async(t,v)=>(await c.query(t,v)).rows);await c.query("commit");return r}
+  catch(e){await c.query("rollback").catch(()=>{});throw e}
+  finally{c.release()}
+}
 
 const SCHEMA=`begin;
 select pg_advisory_xact_lock(727274);
@@ -18,6 +25,8 @@ create table if not exists sessions(token text primary key,mechanic_id int refer
 create table if not exists jobs(id serial primary key,ref uuid not null unique,mechanic_id int references mechanics(id),lines jsonb not null,total bigint not null,created_at timestamptz not null default now());
 alter table jobs alter column mechanic_id drop not null,drop column if exists client,drop column if exists discount,drop column if exists off; -- vazio = serviço feito pelo admin
 create index if not exists jobs_mech on jobs(mechanic_id,created_at);
+create table if not exists payments(id serial primary key,mechanic_id int not null references mechanics(id),billed bigint not null,amount bigint not null,created_at timestamptz not null default now());
+alter table jobs add column if not exists payment_id int references payments(id) on delete set null;
 create table if not exists attempts(key text not null,at timestamptz not null default now());
 create index if not exists attempts_key on attempts(key,at);
 commit;`;
@@ -97,7 +106,8 @@ const R={
   },
   async "GET mine"({me,p}){
     const[t]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total from jobs where mechanic_id is not distinct from $1::int and created_at>=coalesce($2::timestamptz,'-infinity')",[me.id,date(p.get("from"))]);
-    return{...t,jobs:await q(`select ${JOB} from jobs j where mechanic_id is not distinct from $1::int order by j.id desc limit 20`,[me.id])};
+    const[d]=await q("select coalesce(sum(total),0)::bigint due from jobs where mechanic_id=$1 and payment_id is null",[me.id]);
+    return{...t,due:me.role==="mec"?share(d.due):null,jobs:await q(`select ${JOB} from jobs j where mechanic_id is not distinct from $1::int order by j.id desc limit 20`,[me.id])};
   },
   // Admin
   async "GET overview"({p}){
@@ -111,6 +121,24 @@ const R={
       [date(p.get("from")),m==="0"?0:m?id(m):null,bf?id(bf):null]);
     return{jobs:jobs.slice(0,50),more:jobs.length>50};
   },
+  async "GET payouts"(){
+    const due=await q("select m.id,m.name,m.deleted,count(*)::int n,sum(j.total)::bigint billed,max(j.id) upto from jobs j join mechanics m on m.id=j.mechanic_id where j.payment_id is null group by m.id order by billed desc,m.name");
+    return{due:due.map(d=>({...d,amount:share(d.billed)})),done:await q("select p.id,p.billed,p.amount,p.created_at,m.name from payments p join mechanics m on m.id=p.mechanic_id order by p.id desc limit 30")};
+  },
+  // Paga só os serviços que o admin viu na tabela (até upto); se o valor mudou, recusa.
+  async "POST pay"({b}){
+    const m=id(b.id),upto=id(b.upto);
+    await tx(async q=>{
+      await q("select id from mechanics where id=$1 for update",[m]);
+      const jobs=await q("select id,total from jobs where mechanic_id=$1 and payment_id is null and id<=$2 for update",[m,upto]);
+      const billed=jobs.reduce((a,j)=>a+j.total,0);
+      if(!jobs.length||billed!==b.billed)throw new Err(409,"O valor mudou entretanto. Fecha esta janela e confirma a tabela.");
+      const[p]=await q("insert into payments(mechanic_id,billed,amount) values($1,$2,$3) returning id",[m,billed,share(billed)]);
+      await q("update jobs set payment_id=$1 where id=any($2::int[])",[p.id,jobs.map(j=>j.id)]);
+    });
+    return{};
+  },
+  async "POST unpay"({b}){await q("delete from payments where id=$1",[id(b.id)]);return{}},
   async "POST mechanic"({b}){
     const name=str(b.name,40);
     if(!name)throw new Err(400,"Escreve o nome do mecânico.");
