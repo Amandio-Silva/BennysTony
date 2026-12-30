@@ -1,7 +1,7 @@
 import pg from "pg";
 import {randomBytes,scrypt,timingSafeEqual,createHash} from "node:crypto";
 import {promisify} from "node:util";
-import {calc,clean,calcSale,cleanSale,share} from "../public/calc.js";
+import {calc,clean,calcSale,cleanSale,share,setPrices,checkPrices} from "../public/calc.js";
 
 pg.types.setTypeParser(20,Number); // bigint
 const {DATABASE_URL,POSTGRES_URL,ADMIN_USER="",ADMIN_PASSWORD=""}=process.env;
@@ -30,6 +30,8 @@ alter table jobs add column if not exists payment_id int references payments(id)
 alter table payments add column if not exists week date;
 create table if not exists logs(id serial primary key,at timestamptz not null default now(),who text not null,action text not null,payment_id int not null,mechanic text not null,week date,jobs int not null,amount bigint not null);
 insert into logs(at,who,action,payment_id,mechanic,jobs,amount) select p.created_at,'Admin','pago',p.id,m.name,(select count(*) from jobs where payment_id=p.id),p.amount from payments p join mechanics m on m.id=p.mechanic_id where not exists(select 1 from logs l where l.payment_id=p.id);
+create table if not exists prices(id int primary key check(id=1),data jsonb not null);
+insert into prices values(1,'{}') on conflict do nothing;
 create table if not exists attempts(key text not null,at timestamptz not null default now());
 create index if not exists attempts_key on attempts(key,at);
 commit;`;
@@ -67,8 +69,9 @@ const username=v=>{const u=str(v,40).toLowerCase();if(!/^[a-z0-9._-]{3,30}$/.tes
 // Semana de segunda a domingo, na hora de Lisboa. Devolve o dia da segunda-feira.
 const week=c=>`date_trunc('week',${c} at time zone 'Europe/Lisbon')::date`;
 const JOB="j.id,j.lines,j.total,j.created_at";
+const prices=async()=>(await q("select data from prices where id=1"))[0].data;
 const R={
-  async "GET me"(c){return{me:c.me&&{role:c.me.role,name:c.me.name}}},
+  async "GET me"(c){return{prices:c.me?await prices():{},me:c.me&&{role:c.me.role,name:c.me.name}}},
   async "POST login"({b,req,res}){
     if(!ADMIN_USER.trim()||ADMIN_PASSWORD.length<8)throw new Err(503,"Falta configurar ADMIN_USER e ADMIN_PASSWORD (mínimo 8 caracteres) na Vercel.");
     const u=str(b.user,40).toLowerCase(),p=typeof b.pass==="string"?b.pass.slice(0,200):"";
@@ -91,7 +94,7 @@ const R={
     const t=randomBytes(32).toString("hex");
     await q("insert into sessions(token,mechanic_id,admin_fp,expires_at) values($1,$2,$3,now()+make_interval(days=>$4))",[sha(t),mech?mech.id:null,mech?null:adminFp(),DAYS]);
     res.setHeader("Set-Cookie",cookie(t,DAYS*86400));
-    return{me:mech?{role:"mec",name:mech.name}:{role:"admin",name:ADMIN_USER}};
+    return{prices:await prices(),me:mech?{role:"mec",name:mech.name}:{role:"admin",name:ADMIN_USER}};
   },
   async "POST logout"({req,res}){
     const t=token(req);
@@ -100,11 +103,15 @@ const R={
     return{};
   },
   // Mecânico e admin
+  async "GET prices"(){return{prices:await prices()}},
   async "POST job"({me,b}){
     if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(b.ref))throw new Err(400,"Pedido inválido.");
+    // Sem await entre as duas linhas: outro pedido não pode trocar os preços a meio.
+    const now=await prices();
+    setPrices(now);
     const c=b.sale?calcSale(cleanSale(b.sale)):calc(clean(b.s));
     if(!c.lines.length)throw new Err(400,"Escolhe pelo menos um artigo.");
-    if(c.total!==b.total)throw new Err(409,"Os preços mudaram. Atualiza a página e confirma o total.");
+    if(c.total!==b.total)throw new Err(409,"Os preços mudaram. Confirma o novo total e regista outra vez.");
     await q("insert into jobs(ref,mechanic_id,lines,total) values($1,$2,$3,$4) on conflict(ref) do nothing",
       [b.ref,me.id,JSON.stringify(c.lines.map(l=>[l[0],l[1]])),c.total]);
     return{total:c.total};
@@ -158,6 +165,16 @@ const R={
     });
     return{};
   },
+  async "POST prices"({b}){
+    const ch=b.changes;
+    if(!ch||typeof ch!=="object"||Array.isArray(ch))throw new Err(400,"Pedido inválido.");
+    return tx(async q=>{
+      const[{data}]=await q("select data from prices where id=1 for update"),next={...data,...ch},bad=checkPrices(next);
+      if(bad)throw new Err(400,bad);
+      await q("update prices set data=$1 where id=1",[JSON.stringify(next)]);
+      return{prices:next};
+    });
+  },
   async "POST mechanic"({b}){
     const name=str(b.name,40);
     if(!name)throw new Err(400,"Escreve o nome do mecânico.");
@@ -187,7 +204,7 @@ const R={
   },
   async "POST deljob"({b}){await q("delete from jobs where id=$1",[id(b.id)]);return{}}
 };
-const NEED={"GET me":null,"POST login":null,"POST logout":null,"POST job":"any","GET mine":"any"}; // o resto é só admin
+const NEED={"GET me":null,"POST login":null,"POST logout":null,"POST job":"any","GET mine":"any","GET prices":"any"}; // o resto é só admin
 
 export default async function handler(req,res){
   let code=200,out;

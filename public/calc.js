@@ -1,4 +1,4 @@
-// Preços de venda. Para mudar um preço, altera só o número aqui.
+// Preços originais. O admin muda-os no separador Preços; os que ele mudou ficam na base de dados.
 // Este ficheiro é usado pela página e pelo servidor, por isso os totais batem sempre certo.
 export const SHARE=50; // percentagem do que fatura que o mecânico recebe
 export const share=n=>Math.round(n*SHARE/100);
@@ -59,16 +59,57 @@ export function calc(s){
 
 // Artigos da loja: [id, nome, preço mínimo, preço máximo]. Mínimo igual ao máximo = preço fixo. Fora destes limites o servidor do jogo dá ban.
 export const GOODS=[["lockpick","Lockpick",30000,50000],["furadeira","Furadeira",8000,12000],["pendrive","Pendrive",8000,10000],["pecabra","Pé de cabra",15000,25000],["c4","C4",30000,40000],["colete","Colete",60000,60000]];
-export const GSTEP=500,GMAX=999;
+export const GMAX=999;
+const GSTEP=500;
 export function cleanSale(d){
   const v={};
   for(const[id,,min,max]of GOODS){
+    const step=stepFor(min,max,GSTEP);
     const x=d?.[id],ok=(n,a,b,s)=>Number.isInteger(n)&&n>=a&&n<=b&&(n-a)%s===0;
-    v[id]={q:ok(x?.q,0,GMAX,1)?x.q:0,p:ok(x?.p,min,max,GSTEP)?x.p:max};
+    v[id]={q:ok(x?.q,0,GMAX,1)?x.q:0,p:ok(x?.p,min,max,step)?x.p:max};
   }
   return v;
 }
 export function calcSale(v){
   const lines=GOODS.filter(([id])=>v[id].q).map(([id,n])=>[v[id].q+" × "+n+" a "+money(v[id].p),v[id].q*v[id].p]);
   return{lines,total:lines.reduce((a,l)=>a+l[1],0)};
+}
+
+/* ---------- Preços editáveis ---------- */
+// Maior passo que ainda deixa o cursor chegar ao máximo.
+export const stepFor=(min,max,def=GSTEP)=>[def,5000,1000,500,100,50,10].find(x=>x<=def&&(max-min)%x===0)||1;
+const single=([id,n])=>({n,f:[[id+".1",""]]});
+const range=(id,n)=>({n,f:[[id+".min","Mínimo"],[id+".max","Máximo"]]});
+const G={mec:"Mecânica",bli:"Blindagem",car:"Carroçaria",vis:"Visual",luz:"Luzes e extras"};
+// Grupos do separador Preços: cada linha tem nome e campos [chave, etiqueta].
+export const PRICES=[
+  {t:"Pacotes full",r:[...PACKS,ALL].map(p=>({n:p.n,f:[["pack."+p.id,""]]}))},
+  ...Object.keys(G).map(g=>({t:G[g],r:[...(LEVELS[g]||[]).map(([id,n,p])=>p.length<2?single([id,n]):{n,f:p.map((_,i)=>[id+"."+(i+1),"Nível "+(i+1)])}),...ITEMS[g].map(single)]})),
+  {t:"Nitro",r:[range("kit","Kit de nitro"),range("bot","Botija de nitro")]},
+  {t:"Desmanche",r:GOODS.map(([id,n])=>range(id,n))}
+];
+const KEYS=PRICES.flatMap(g=>g.r.flatMap(r=>r.f.map(f=>f[0])));
+const slot=k=>{ // onde vive cada preço: [objeto, campo]
+  const[a,b]=k.split(".");
+  if(a==="pack")return[[...PACKS,ALL].find(p=>p.id===b),"v"];
+  if(a==="kit"||a==="bot")return[a==="kit"?KIT:BOT,b];
+  const g=GOODS.find(x=>x[0]===a);
+  return g?[g,b==="min"?2:3]:[P[a].p,b-1];
+};
+export const getPrices=()=>Object.fromEntries(KEYS.map(k=>{const[o,f]=slot(k);return[k,o[f]]}));
+const ORIGINAL=getPrices(),STEPS={kit:KIT.step,bot:BOT.step};
+// Aplica os preços mudados por cima dos originais.
+export function setPrices(m={}){
+  for(const k of KEYS){const[o,f]=slot(k);o[f]=Object.hasOwn(m,k)?m[k]:ORIGINAL[k]}
+  KIT.step=stepFor(KIT.min,KIT.max,STEPS.kit);BOT.step=stepFor(BOT.min,BOT.max,STEPS.bot);
+}
+// Devolve a mensagem de erro, ou "" se estiver tudo bem.
+export function checkPrices(m){
+  const all={...ORIGINAL,...m};
+  for(const k in m){
+    if(!KEYS.includes(k))return"Preço desconhecido.";
+    if(!Number.isInteger(m[k])||m[k]<1||m[k]>999999999)return"Cada preço tem de ser um número entre 1 e 999.999.999.";
+  }
+  for(const g of PRICES)for(const r of g.r)if(r.f[0][0].endsWith(".min")&&all[r.f[0][0]]>all[r.f[1][0]])return r.n+": o mínimo não pode ser maior do que o máximo.";
+  return"";
 }

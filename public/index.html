@@ -48,9 +48,9 @@
 </div>
 <section><h2>Nitro</h2><div class="two">
 <div><button type="button" class="row" id="kit"><span>Kit de nitro</span><b id="kitO"></b></button>
-<label class="range">Preço do kit<input type="range" id="kitP"></label></div>
+<label class="range" id="kitR">Preço do kit<input type="range" id="kitP"></label></div>
 <div><div class="step"><span>Botijas</span><button type="button" id="botMenos" aria-label="Menos uma botija">−</button><output id="botQ">0</output><button type="button" id="botMais" aria-label="Mais uma botija">+</button><b id="botO"></b></div>
-<label class="range">Preço por botija<input type="range" id="botP"></label></div>
+<label class="range" id="botR">Preço por botija<input type="range" id="botP"></label></div>
 </div></section>
 </div>
 </div>
@@ -89,6 +89,12 @@
 <main id="mine" hidden>
 <div class="band"><h1>Este mês</h1><output class="huge" id="mtot"></output><p id="mn"></p></div>
 <div class="page"><section><h2>Últimos serviços</h2><div id="mjobs"></div></section></div>
+</main>
+
+<main id="prices" hidden>
+<div class="band"><h1>Preços</h1><p>Os preços novos valem para toda a gente assim que guardas. Os serviços já registados ficam com o valor antigo.</p></div>
+<form id="pform" novalidate><div class="page" id="plist"></div>
+<div class="savebar" id="psave" hidden><p id="pcount" role="status"></p><button type="button" id="preset">Anular</button><button class="cta" id="pgo">Guardar preços</button></div></form>
 </main>
 
 <main id="admin" hidden>

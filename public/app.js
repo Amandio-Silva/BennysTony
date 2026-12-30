@@ -1,4 +1,4 @@
-import{LEVELS,ITEMS,KIT,BOT,P,PACKS,ALL,SHARE,share,GOODS,GSTEP,GMAX,cleanSale,calcSale,empty,money,full,clean,calc}from"./calc.js";
+import{LEVELS,ITEMS,KIT,BOT,P,PACKS,ALL,SHARE,share,GOODS,GMAX,PRICES,getPrices,setPrices,checkPrices,stepFor,cleanSale,calcSale,empty,money,full,clean,calc}from"./calc.js";
 import{car,paint}from"./car.js";
 const $=i=>document.getElementById(i);
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
@@ -13,7 +13,7 @@ async function api(r,body,params={}){
   }catch{throw new Error("Sem ligação ao servidor. Tenta outra vez.")}
   if(res.ok)return d;
   if(res.status===401&&r!=="login")show(null,d.error);
-  throw new Error(d.error||"Erro no servidor.");
+  throw Object.assign(new Error(d.error||"Erro no servidor."),{status:res.status});
 }
 let tt;
 function toast(t){$("toast").textContent=t;clearTimeout(tt);tt=setTimeout(()=>$("toast").textContent="",5000)}
@@ -34,7 +34,7 @@ $("df").onsubmit=async e=>{
 };
 
 /* ---------- Sessão e navegação ---------- */
-const VIEWS={admin:[["admin","Painel"],["calc","Tunes"],["sell","Desmanche"]],mec:[["calc","Tunes"],["sell","Desmanche"],["mine","Serviços"]]};
+const VIEWS={admin:[["admin","Painel"],["calc","Tunes"],["sell","Desmanche"],["prices","Preços"]],mec:[["calc","Tunes"],["sell","Desmanche"],["mine","Serviços"]]};
 $("lcar").innerHTML=car();$("car").innerHTML=car();
 paint($("lcar"),Object.fromEntries(Object.keys(P).map(k=>[k,k==="carro"||k==="ar"?0:4])),false);
 function show(me,msg=""){
@@ -44,19 +44,21 @@ function show(me,msg=""){
   if(!me){for(const i of["mechs","ajobs","mjobs","pdue","logs"])$(i).replaceChildren();return}
   const v=VIEWS[me.role];
   $("nav").replaceChildren(...v.map(([id,n])=>el("button",{type:"button",textContent:n,value:id,onclick:()=>view(id)})));
-  load();loadSale();view(v[0][0]);
+  document.body.classList.toggle("four",v.length>3);
+  build();load();loadSale();form();view(v[0][0]);
 }
 function view(v){
-  for(const i of["calc","sell","mine","admin"])$(i).hidden=i!==v;
+  for(const i of["calc","sell","mine","prices","admin"])$(i).hidden=i!==v;
   for(const b of $("nav").children)b.value===v?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current");
   scrollTo(0,0);
   if(v==="mine")mine();
+  if(v!=="mine"&&v!=="admin")sync();
   if(v==="admin")refresh();
 }
 $("lform").onsubmit=async e=>{
   e.preventDefault();
   const b=e.target.querySelector("button");b.disabled=true;$("lmsg").textContent="";
-  try{const{me}=await api("login",{user:$("lu").value,pass:$("lp").value});$("lp").value="";show(me)}
+  try{const d=await api("login",{user:$("lu").value,pass:$("lp").value});$("lp").value="";setPrices(d.prices);show(d.me)}
   catch(x){$("lmsg").textContent=x.message}
   b.disabled=false;
 };
@@ -91,11 +93,15 @@ const big=(i,n)=>{const t=money(n);$(i).textContent=t;$(i).style.setProperty("--
 
 /* ---------- Calculadora ---------- */
 let s=empty(),undo=null,ref=null,busy=false;
-const row=([id,n,p])=>`<button type="button" class="row" data-id="${id}" data-l="1"><span>${n}</span><b>${money(p)}</b></button>`;
+const row=([id,n])=>`<button type="button" class="row" data-id="${id}" data-l="1"><span>${n}</span><b>${money(P[id].p[0])}</b></button>`;
 const BOX={car:"car-list"};
-for(const g in ITEMS)$(BOX[g]||g).innerHTML=(LEVELS[g]||[]).map(([id,n,p])=>p.length<2?row([id,n,p[0]]):`<div class="lv" role="group" aria-label="${n}"><span>${n}</span><div class="seg" style="--n:${p.length}">${p.map((v,i)=>`<button type="button" data-id="${id}" data-l="${i+1}"><small>Nível ${i+1}</small>${money(v)}</button>`).join("")}</div></div>`).join("")+ITEMS[g].map(row).join("");
+// Desenha as listas com os preços atuais.
+function build(){
+for(const g in ITEMS)$(BOX[g]||g).innerHTML=(LEVELS[g]||[]).map(([id,n,p])=>p.length<2?row([id,n]):`<div class="lv" role="group" aria-label="${n}"><span>${n}</span><div class="seg" style="--n:${p.length}">${p.map((v,i)=>`<button type="button" data-id="${id}" data-l="${i+1}"><small>Nível ${i+1}</small>${money(v)}</button>`).join("")}</div></div>`).join("")+ITEMS[g].map(row).join("");
 $("packs").innerHTML=[...PACKS,ALL].map(p=>`<button type="button" data-pack="${p.id}">${p.n}<b>${money(p.v)}</b></button>`).join("");
-Object.assign($("kitP"),KIT);Object.assign($("botP"),BOT);
+for(const[i,r]of[["kit",KIT],["bot",BOT]]){Object.assign($(i+"P"),{max:r.max,min:r.min,step:r.step});$(i+"R").hidden=r.min===r.max}
+buildGoods();
+}
 
 const text=c=>["**Benny's**",...c.lines.map(l=>"- "+l[0]+": "+money(l[1])),"**Total: "+money(c.total)+"**"].join("\n");
 async function copy(c,box){
@@ -154,14 +160,14 @@ $("reg").onclick=$("reg2").onclick=async()=>{
     const{total}=await api("job",{ref,s,total:calc(s).total});
     s=empty();undo=null;ref=null;busy=false;fields();draw();
     toast("Serviço de "+money(total)+" registado.");
-  }catch(x){busy=false;draw();toast(x.message)}
+  }catch(x){busy=false;draw();toast(x.message);if(x.status===409)sync()}
 };
 
 /* ---------- Vendas ---------- */
 let v=cleanSale(),vundo=null,vref=null,vbusy=false;
-$("goods").innerHTML=GOODS.map(([id,n,min,max])=>`<div class="good" data-good="${id}"><h2>${n}</h2>
-${min===max?`<p class="fixed">Preço fixo <b>${money(min)}</b></p>`:`<div class="price"><label for="p-${id}">Preço por unidade <b></b></label><button type="button" data-to="${min}">Mínimo<b>${money(min)}</b></button><input type="range" id="p-${id}" min="${min}" max="${max}" step="${GSTEP}"><button type="button" data-to="${max}">Máximo<b>${money(max)}</b></button></div>`}
-<div class="qty"><button type="button" data-add="-1" aria-label="Menos um: ${n}">−</button><input type="number" inputmode="numeric" min="0" max="${GMAX}" aria-label="Quantidade de ${n}"><button type="button" data-add="1" aria-label="Mais um: ${n}">+</button></div></div>`).join("");
+function buildGoods(){$("goods").innerHTML=GOODS.map(([id,n,min,max])=>`<div class="good" data-good="${id}"><h2>${n}</h2>
+${min===max?`<p class="fixed">Preço fixo <b>${money(min)}</b></p>`:`<div class="price"><label for="p-${id}">Preço por unidade <b></b></label><button type="button" data-to="${min}">Mínimo<b>${money(min)}</b></button><input type="range" id="p-${id}" min="${min}" max="${max}" step="${stepFor(min,max)}"><button type="button" data-to="${max}">Máximo<b>${money(max)}</b></button></div>`}
+<div class="qty"><button type="button" data-add="-1" aria-label="Menos um: ${n}">−</button><input type="number" inputmode="numeric" min="0" max="${GMAX}" aria-label="Quantidade de ${n}"><button type="button" data-add="1" aria-label="Mais um: ${n}">+</button></div></div>`).join("")}
 function drawSale(){
   for(const g of $("goods").children){
     const{q,p}=v[g.dataset.good],i=g.querySelector("[type=number]");
@@ -199,8 +205,55 @@ $("vreg").onclick=$("vreg2").onclick=async()=>{
     for(const k in v)v[k].q=0; // os preços ficam para a próxima venda
     vundo=vref=null;vbusy=false;drawSale();
     toast("Venda de "+money(total)+" registada.");
-  }catch(x){vbusy=false;drawSale();toast(x.message)}
+  }catch(x){vbusy=false;drawSale();toast(x.message);if(x.status===409)sync()}
 };
+
+/* ---------- Preços ---------- */
+// Vai buscar os preços atuais e redesenha só se mudaram.
+function apply(p){
+  const old=JSON.stringify(getPrices());setPrices(p);
+  if(JSON.stringify(getPrices())===old)return;
+  s=clean(s);v=cleanSale(v);undo=ref=vundo=vref=null;
+  build();fields();draw();drawSale();
+  if($("psave").hidden)form();
+}
+async function sync(){try{const{prices}=await api("prices");if(!busy&&!vbusy)apply(prices)}catch{}}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!$("app").hidden)sync()});
+
+const dots=n=>money(n).slice(1);
+// Aceita 60.000, 60000 e 60k.
+const parse=t=>{const x=t.replace(/[\s.$]/g,"").toLowerCase(),m=x.match(/^(\d{1,9})(k?)$/);return m?+m[1]*(m[2]?1000:1):NaN};
+function form(){
+  const now=getPrices();
+  $("plist").replaceChildren(...PRICES.map(g=>el("section",{},el("h2",{textContent:g.t}),el("div",{className:g.r.some(r=>r.f.length>1)?"":"half"},...g.r.map(r=>
+    el("div",{className:"prow"+(r.f.length>1?" many":"")},el("b",{textContent:r.n}),el("div",{className:"pf"},...r.f.map(([k,l])=>{
+      const i=el("input",{name:k,value:dots(now[k]),inputMode:"text",autocomplete:"off",maxLength:13});
+      i.setAttribute("aria-label",r.n+(l?", "+l:""));
+      return el("label",{},l,el("span",{},i));
+    }))))))));
+  count();
+}
+const inputs=()=>[...$("plist").querySelectorAll("input")];
+function count(){
+  const now=getPrices();let n=0,bad=0;
+  for(const i of inputs()){const x=parse(i.value),b=!(x>=1&&x<=999999999),d=b||x!==now[i.name];i.classList.toggle("new",d);i.setAttribute("aria-invalid",b);n+=d;bad+=b}
+  $("psave").hidden=!n;$("pgo").disabled=!!bad;
+  $("pcount").textContent=bad?"Há preços por corrigir":n===1?"1 preço alterado":n+" preços alterados";
+}
+$("plist").addEventListener("input",count);
+$("plist").addEventListener("focusout",e=>{const x=parse(e.target.value);if(x)e.target.value=dots(x)});
+$("preset").onclick=form;
+$("pform").onsubmit=async e=>{
+  e.preventDefault();if($("psave").hidden||$("pgo").disabled)return;
+  const now=getPrices(),changes={};
+  for(const i of inputs()){const x=parse(i.value);if(x!==now[i.name])changes[i.name]=x}
+  const err=checkPrices({...now,...changes});
+  if(err)return toast(err);
+  $("pgo").disabled=true;
+  try{const{prices}=await api("prices",{changes});$("psave").hidden=true;apply(prices);form();toast("Preços guardados.")}
+  catch(x){toast(x.message);count()}
+};
+addEventListener("beforeunload",e=>{if(!$("app").hidden&&!$("psave").hidden)e.preventDefault()});
 
 async function mine(){
   try{
@@ -302,4 +355,4 @@ $("more").onclick=async()=>{
   $("more").disabled=false;
 };
 
-api("me").then(d=>show(d.me)).catch(x=>show(null,x.message));
+api("me").then(d=>{setPrices(d.prices);show(d.me)}).catch(x=>show(null,x.message));
