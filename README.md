@@ -18,6 +18,8 @@ A password do admin muda-se na Vercel, na variável `ADMIN_PASSWORD`, seguida de
 
 ## Parte do mecânico
 
+A conta admin aparece com o nome `OWNER`, em `api/index.js`, e recebe como qualquer mecânico.
+
 Cada mecânico recebe 50% do lucro: o que cobrou menos o custo das peças. A percentagem é `SHARE`, em `public/calc.js`. Os custos originais estão em `lib/costs.js` e mudam-se no separador **Preços**; um custo em branco conta como 0. Os serviços registados antes desta regra não têm custo guardado e continuam a pagar 50% do que foi faturado. Paga-se por semana (segunda a domingo, hora de Lisboa), depois de fechar. Cada pagamento e anulação fica no registo.
 
 ## Mudar preços

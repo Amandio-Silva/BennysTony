@@ -18,6 +18,9 @@ async function tx(f){
   finally{c.release()}
 }
 
+// Nome da conta admin nas contas. Tem uma linha em mechanics (owner), por isso recebe como os outros.
+const OWNER="Tony";
+const DUMMY="00:"+"00".repeat(32); // password impossível: por aqui ninguém entra
 const SCHEMA=`begin;
 select pg_advisory_xact_lock(727274);
 create table if not exists mechanics(id serial primary key,name text not null,username text not null unique,pass text not null,active boolean not null default true,created_at timestamptz not null default now());
@@ -30,6 +33,10 @@ create table if not exists payments(id serial primary key,mechanic_id int not nu
 alter table jobs add column if not exists payment_id int references payments(id) on delete set null;
 alter table payments add column if not exists week date;
 alter table jobs add column if not exists cost bigint; -- vazio = serviço anterior à divisão do lucro, conta tudo como lucro
+alter table mechanics add column if not exists owner boolean not null default false;
+create unique index if not exists mechanics_owner on mechanics(owner) where owner;
+insert into mechanics(name,username,pass,owner) select '${OWNER}','#admin','${DUMMY}',true where not exists(select 1 from mechanics where owner);
+update jobs set mechanic_id=(select id from mechanics where owner) where mechanic_id is null;
 create table if not exists logs(id serial primary key,at timestamptz not null default now(),who text not null,action text not null,payment_id int not null,mechanic text not null,week date,jobs int not null,amount bigint not null);
 insert into logs(at,who,action,payment_id,mechanic,jobs,amount) select p.created_at,'Admin','pago',p.id,m.name,(select count(*) from jobs where payment_id=p.id),p.amount from payments p join mechanics m on m.id=p.mechanic_id where not exists(select 1 from logs l where l.payment_id=p.id);
 create table if not exists prices(id int primary key check(id=1),data jsonb not null);
@@ -45,7 +52,6 @@ const same=(a,b)=>timingSafeEqual(Buffer.from(sha(a)),Buffer.from(sha(b)));
 const kdf=promisify(scrypt);
 const hash=async p=>{const salt=randomBytes(16).toString("hex");return salt+":"+(await kdf(p,salt,32)).toString("hex")};
 const check=async(p,h)=>{const[salt,k]=h.split(":");return timingSafeEqual(await kdf(p,salt,32),Buffer.from(k,"hex"))};
-const DUMMY="00:"+"00".repeat(32);
 // Mudar a password do admin na Vercel termina as sessões antigas do admin.
 const adminFp=()=>sha("admin\0"+ADMIN_USER+"\0"+ADMIN_PASSWORD);
 
@@ -59,7 +65,11 @@ async function who(req){
   if(!t)return null;
   const[r]=await q("select s.admin_fp,m.id,m.name,m.active from sessions s left join mechanics m on m.id=s.mechanic_id where s.token=$1 and s.expires_at>now()",[sha(t)]);
   if(!r)return null;
-  if(r.admin_fp)return r.admin_fp===adminFp()?{role:"admin",id:null,name:ADMIN_USER}:null;
+  if(r.admin_fp){
+    if(r.admin_fp!==adminFp())return null;
+    const[o]=await q("select id,name from mechanics where owner");
+    return{role:"admin",id:o.id,name:o.name};
+  }
   return r.active?{role:"mec",id:r.id,name:r.name}:null;
 }
 const str=(v,max)=>typeof v==="string"?v.trim().slice(0,max):"";
@@ -98,7 +108,7 @@ const R={
     const t=randomBytes(32).toString("hex");
     await q("insert into sessions(token,mechanic_id,admin_fp,expires_at) values($1,$2,$3,now()+make_interval(days=>$4))",[sha(t),mech?mech.id:null,mech?null:adminFp(),DAYS]);
     res.setHeader("Set-Cookie",cookie(t,DAYS*86400));
-    return{prices:await prices(),me:mech?{role:"mec",name:mech.name}:{role:"admin",name:ADMIN_USER}};
+    return{prices:await prices(),me:mech?{role:"mec",name:mech.name}:{role:"admin",name:OWNER}};
   },
   async "POST logout"({req,res}){
     const t=token(req);
@@ -123,18 +133,17 @@ const R={
   async "GET mine"({me,p}){
     const[t]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total from jobs where mechanic_id is not distinct from $1::int and created_at>=coalesce($2::timestamptz,'-infinity')",[me.id,date(p.get("from"))]);
     const[d]=await q(`select coalesce(sum(${PROFIT}),0)::bigint due from jobs j where mechanic_id=$1 and payment_id is null`,[me.id]);
-    return{...t,due:me.role==="mec"?share(d.due):null,jobs:await q(`select ${JOB} from jobs j where mechanic_id is not distinct from $1::int order by j.id desc limit 20`,[me.id])};
+    return{...t,due:share(d.due),jobs:await q(`select ${JOB} from jobs j where mechanic_id is not distinct from $1::int order by j.id desc limit 20`,[me.id])};
   },
   // Admin
   async "GET overview"({p}){
     const from=date(p.get("from"));
-    const[admin]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total,coalesce(sum(cost),0)::bigint cost from jobs where mechanic_id is null and created_at>=coalesce($1::timestamptz,'-infinity')",[from]);
-    return{admin,mechanics:await q(`select m.id,m.name,m.username,m.active,m.deleted,count(j.id)::int n,coalesce(sum(j.total),0)::bigint total,coalesce(sum(j.cost),0)::bigint cost,coalesce(sum(${PROFIT}),0)::bigint profit from mechanics m left join jobs j on j.mechanic_id=m.id and j.created_at>=coalesce($1::timestamptz,'-infinity') group by m.id having not m.deleted or count(j.id)>0 order by total desc,m.name`,[from])};
+    return{mechanics:await q(`select m.id,m.name,m.username,m.active,m.deleted,m.owner,count(j.id)::int n,coalesce(sum(j.total),0)::bigint total,coalesce(sum(j.cost),0)::bigint cost,coalesce(sum(${PROFIT}),0)::bigint profit from mechanics m left join jobs j on j.mechanic_id=m.id and j.created_at>=coalesce($1::timestamptz,'-infinity') group by m.id having not m.deleted or count(j.id)>0 order by total desc,m.name`,[from])};
   },
   async "GET jobs"({p}){
     const m=p.get("mech"),bf=p.get("before");
-    const jobs=await q(`select ${JOB},coalesce(m.name,'Admin') mechanic from jobs j left join mechanics m on m.id=j.mechanic_id where j.created_at>=coalesce($1::timestamptz,'-infinity') and ($2::int is null or coalesce(m.id,0)=$2) and ($3::int is null or j.id<$3) order by j.id desc limit 51`,
-      [date(p.get("from")),m==="0"?0:m?id(m):null,bf?id(bf):null]);
+    const jobs=await q(`select ${JOB},m.name mechanic from jobs j join mechanics m on m.id=j.mechanic_id where j.created_at>=coalesce($1::timestamptz,'-infinity') and ($2::int is null or m.id=$2) and ($3::int is null or j.id<$3) order by j.id desc limit 51`,
+      [date(p.get("from")),m?id(m):null,bf?id(bf):null]);
     return{jobs:jobs.slice(0,50),more:jobs.length>50};
   },
   async "GET payouts"(){
@@ -143,7 +152,7 @@ const R={
   },
   async "GET logs"({p}){
     const bf=p.get("before");
-    const logs=await q("select l.id,l.at,l.who,l.action,l.mechanic,l.week::text,l.jobs,l.amount,p.id payment from logs l left join payments p on p.id=l.payment_id and l.action='pago' where $1::int is null or l.id<$1 order by l.id desc limit 31",[bf?id(bf):null]);
+    const logs=await q("select l.id,l.at,case when l.who in ('Admin',$2) then $3 else l.who end who,l.action,l.mechanic,l.week::text,l.jobs,l.amount,p.id payment from logs l left join payments p on p.id=l.payment_id and l.action='pago' where $1::int is null or l.id<$1 order by l.id desc limit 31",[bf?id(bf):null,ADMIN_USER,OWNER]);
     return{logs:logs.slice(0,30),more:logs.length>30};
   },
   // Só se pagam semanas fechadas. Se o valor mudou desde que o admin viu a tabela, recusa.
@@ -189,20 +198,20 @@ const R={
   },
   async "POST password"({b}){
     const h=await hash(password(b.pass)),m=id(b.id);
-    if(!(await q("update mechanics set pass=$2 where id=$1 and not deleted returning id",[m,h])).length)throw new Err(404,"Mecânico não encontrado.");
+    if(!(await q("update mechanics set pass=$2 where id=$1 and not deleted and not owner returning id",[m,h])).length)throw new Err(404,"Mecânico não encontrado.");
     await q("delete from sessions where mechanic_id=$1",[m]);
     return{};
   },
   async "POST active"({b}){
     const m=id(b.id);
-    if(!(await q("update mechanics set active=$2 where id=$1 and not deleted returning id",[m,b.active===true])).length)throw new Err(404,"Mecânico não encontrado.");
+    if(!(await q("update mechanics set active=$2 where id=$1 and not deleted and not owner returning id",[m,b.active===true])).length)throw new Err(404,"Mecânico não encontrado.");
     if(b.active!==true)await q("delete from sessions where mechanic_id=$1",[m]);
     return{};
   },
   // A conta desaparece e o utilizador fica livre; o nome e os serviços ficam para os totais baterem certo.
   async "POST delmech"({b}){
     const m=id(b.id);
-    if(!(await q("update mechanics set deleted=true,active=false,username='#'||id,pass=$2 where id=$1 and not deleted returning id",[m,DUMMY])).length)throw new Err(404,"Mecânico não encontrado.");
+    if(!(await q("update mechanics set deleted=true,active=false,username='#'||id,pass=$2 where id=$1 and not deleted and not owner returning id",[m,DUMMY])).length)throw new Err(404,"Mecânico não encontrado.");
     await q("delete from sessions where mechanic_id=$1",[m]);
     return{};
   },

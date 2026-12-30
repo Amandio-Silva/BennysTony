@@ -42,7 +42,6 @@ function show(me,msg=""){
   $("lmsg").textContent=msg;$("nome").textContent=me?.name||"";
   if($("dlg").open)$("dlg").close();
   if(!me){for(const i of["mechs","ajobs","mjobs","pdue","logs"])$(i).replaceChildren();return}
-  admin=me.role==="admin";
   const v=VIEWS[me.role];
   $("nav").replaceChildren(...v.map(([id,n])=>el("button",{type:"button",textContent:n,value:id,onclick:()=>view(id)})));
   document.body.classList.toggle("four",v.length>3);
@@ -117,13 +116,11 @@ async function copy(c,box){
 }
 const lineRows=(c,hint)=>c.lines.length?c.lines.map(([n,v])=>el("li",{},el("span",{textContent:n}),el("b",{textContent:money(v)}))):[el("li",{className:"hint",textContent:hint})];
 // Divisão do lucro. Só aparece no ecrã: não vai no texto copiado para o cliente.
-let admin=false;
 function cut(box,c){
   box.hidden=!c.lines.length;
   const x=split(c.total,c.cost);
   box.replaceChildren(...[["Custo",c.cost],["Lucro",x.profit],[`Mecânico (${SHARE}%)`,x.mec],["Oficina",x.shop]].map(([n,v],i)=>el("p",{className:i>1?"to":""},el("span",{textContent:n}),el("b",{textContent:cash(v)}))),
-    ...(c.missing.length?[el("small",{textContent:"Sem custo definido, conta tudo como lucro: "+c.missing.join(", ")+"."})]:[]),
-    ...(admin?[el("small",{textContent:"Se registares com a conta admin, o lucro fica todo para a oficina."})]:[]));
+    ...(c.missing.length?[el("small",{textContent:"Sem custo definido, conta tudo como lucro: "+c.missing.join(", ")+"."})]:[]));
 }
 function draw(){
   document.querySelectorAll("[data-id]").forEach(b=>{
@@ -278,7 +275,7 @@ addEventListener("beforeunload",e=>{if(!$("app").hidden&&!$("psave").hidden)e.pr
 async function mine(){
   try{
     const n=new Date(),d=await api("mine",null,{from:new Date(n.getFullYear(),n.getMonth(),1).toISOString()});
-    big("mtot",d.total);$("mn").textContent=plural(d.n)+(d.due===null?"":`. Tens ${money(d.due)} por receber (${SHARE}% do lucro dos serviços ainda não pagos).`);
+    big("mtot",d.total);$("mn").textContent=plural(d.n)+`. Tens ${money(d.due)} por receber (${SHARE}% do lucro dos serviços ainda não pagos).`;
     wipe($("mjobs"));
     d.jobs.length?list($("mjobs"),d.jobs):$("mjobs").append(none("Ainda não registaste nenhum serviço. Começa em Tunes ou Desmanche."));
   }catch(x){toast(x.message)}
@@ -294,17 +291,16 @@ async function refresh(){
   const my=++seq,pr=range(),f=$("fmech").value;
   [...$("per").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===per));
   try{
-    const[{mechanics:ms,admin:ad},j,po,lg]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr),api("payouts"),api("logs")]);
+    const[{mechanics:ms},j,po,lg]=await Promise.all([api("overview",null,pr),api("jobs",null,f?{...pr,mech:f}:pr),api("payouts"),api("logs")]);
     if(my!==seq)return;
-    big("otot",ms.reduce((a,m)=>a+m.total,ad.total));
-    const mec=ms.reduce((a,m)=>a+share(m.profit),0),spent=ms.reduce((a,m)=>a+m.cost,ad.cost),profit=ms.reduce((a,m)=>a+m.total,ad.total)-spent;
-    $("on").textContent=`${plural(ms.reduce((a,m)=>a+m.n,ad.n))}. Custo ${money(spent)}, lucro ${cash(profit)}: ${cash(profit-mec)} para a oficina e ${money(mec)} para os mecânicos.`;
+    big("otot",ms.reduce((a,m)=>a+m.total,0));
+    const mec=ms.reduce((a,m)=>a+share(m.profit),0),spent=ms.reduce((a,m)=>a+m.cost,0),profit=ms.reduce((a,m)=>a+m.total,0)-spent;
+    $("on").textContent=`${plural(ms.reduce((a,m)=>a+m.n,0))}. Custo ${money(spent)}, lucro ${cash(profit)}: ${cash(profit-mec)} para a oficina e ${money(mec)} para os mecânicos.`;
     payouts(po);$("logs").replaceChildren();addLogs(lg);
-    const all=ad.n?[...ms,{name:"Admin",note:"Conta admin",active:true,...ad}].sort((a,b)=>b.total-a.total):ms;
-    const max=Math.max(1,...all.map(m=>m.total));
-    $("mechs").replaceChildren(...all.map(m=>mechRow(m,max)));
-    if(!ms.length)$("mechs").append(none("Ainda não há mecânicos. Cria a primeira conta para começarem a registar serviços."));
-    $("fmech").replaceChildren(el("option",{value:"",textContent:"Todos"}),el("option",{value:"0",textContent:"Admin"}),...ms.map(m=>el("option",{value:m.id,textContent:m.name})));
+    const max=Math.max(1,...ms.map(m=>m.total));
+    $("mechs").replaceChildren(...ms.map(m=>mechRow(m,max)));
+    if(ms.every(m=>m.owner))$("mechs").append(none("Ainda não há outros mecânicos. Cria a primeira conta para começarem a registar serviços."));
+    $("fmech").replaceChildren(el("option",{value:"",textContent:"Todos"}),...ms.map(m=>el("option",{value:m.id,textContent:m.name})));
     $("fmech").value=f;
     if($("fmech").value!==f){$("fmech").value="";return refresh()}
     wipe($("ajobs"));
@@ -355,8 +351,8 @@ const PASS={minLength:8,maxLength:200};
 function mechRow(m,max){
   const i=el("i");i.style.width=m.total/max*100+"%";
   const r=el("div",{className:"mech"+(m.active?"":" off")},el("b",{textContent:m.name}),el("b",{className:"v",textContent:money(m.total)}),
-    el("small",{textContent:m.note||(m.deleted?"Conta eliminada":m.username+(m.active?"":" (desativado)"))}),el("small",{className:"n",textContent:plural(m.n)}));
-  if(m.id&&!m.deleted){
+    el("small",{textContent:(m.owner?"Conta admin":m.deleted?"Conta eliminada":m.username+(m.active?"":" (desativado)"))}),el("small",{className:"n",textContent:plural(m.n)}));
+  if(!m.owner&&!m.deleted){
     const b=(textContent,onclick)=>el("button",{type:"button",textContent,onclick});
     const sm=el("summary",{textContent:"⋮"});sm.setAttribute("aria-label","Opções de "+m.name);
     r.append(el("details",{className:"menu"},sm,el("div",{},
