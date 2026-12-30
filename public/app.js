@@ -34,7 +34,7 @@ $("df").onsubmit=async e=>{
 };
 
 /* ---------- Sessão e navegação ---------- */
-const VIEWS={admin:[["admin","Painel"],["calc","Tunes"],["sell","Vendas"]],mec:[["calc","Tunes"],["sell","Vendas"],["mine","Serviços"]]};
+const VIEWS={admin:[["admin","Painel"],["calc","Tunes"],["sell","Desmanche"]],mec:[["calc","Tunes"],["sell","Desmanche"],["mine","Serviços"]]};
 $("lcar").innerHTML=car();$("car").innerHTML=car();
 paint($("lcar"),Object.fromEntries(Object.keys(P).map(k=>[k,k==="carro"||k==="ar"?0:4])),false);
 function show(me,msg=""){
@@ -207,7 +207,7 @@ async function mine(){
     const n=new Date(),d=await api("mine",null,{from:new Date(n.getFullYear(),n.getMonth(),1).toISOString()});
     big("mtot",d.total);$("mn").textContent=plural(d.n)+(d.due===null?"":`. Tens ${money(d.due)} por receber (${SHARE}% do que faturaste e ainda não foi pago).`);
     wipe($("mjobs"));
-    d.jobs.length?list($("mjobs"),d.jobs):$("mjobs").append(none("Ainda não registaste nenhum serviço. Começa em Tunes ou Vendas."));
+    d.jobs.length?list($("mjobs"),d.jobs):$("mjobs").append(none("Ainda não registaste nenhum serviço. Começa em Tunes ou Desmanche."));
   }catch(x){toast(x.message)}
 }
 
