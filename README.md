@@ -1,0 +1,25 @@
+# Benny's
+
+Calculadora da oficina com contas de mecânico e painel de admin.
+
+- **Mecânico**: entra, faz o orçamento e carrega em "Registar serviço".
+- **Admin**: cria mecânicos, vê o total de cada um, o total da oficina e todos os serviços.
+
+## Pôr online na Vercel
+
+1. Em https://vercel.com/new importa este repositório e carrega em Deploy.
+2. No projeto, abre **Storage**, cria uma base de dados **Neon (Postgres)** e liga-a ao projeto. Isto cria a variável `DATABASE_URL`.
+3. Em **Settings > Environment Variables** cria `ADMIN_USER` e `ADMIN_PASSWORD` (mínimo 8 caracteres).
+4. Em **Deployments**, faz **Redeploy** do último.
+
+As tabelas são criadas sozinhas. Cada `git push` para `main` publica uma versão nova.
+
+A password do admin muda-se na Vercel, na variável `ADMIN_PASSWORD`, seguida de Redeploy. Nunca a ponhas no código.
+
+## Mudar preços
+
+Estão todos em `public/calc.js`. Os serviços já registados mantêm o preço antigo.
+
+## Testar no computador
+
+Copia `.env.example` para `.env`, preenche e corre `npm install` e `npm run dev`.

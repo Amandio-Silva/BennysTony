@@ -1,0 +1,8 @@
+{
+  "name": "bennys-tony",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.x" },
+  "scripts": { "dev": "node --env-file=.env dev.js" },
+  "dependencies": { "pg": "^8.13.0" }
+}

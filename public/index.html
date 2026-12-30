@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Benny's</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="in"><h1>BENNY'S</h1><p id="sub">Oficina</p><div id="who" hidden><span id="nome"></span><button type="button" id="sair">Sair</button></div></div></header>
+<main>
+<p class="in" id="wait" role="status">A carregar…</p>
+
+<form id="login" hidden>
+<h2>Entrar</h2>
+<label class="field">Utilizador<input id="lu" autocomplete="username" autocapitalize="none" maxlength="40" required></label>
+<label class="field">Password<input id="lp" type="password" autocomplete="current-password" maxlength="200" required></label>
+<button class="go">Entrar</button>
+<p class="msg" id="lmsg" role="alert"></p>
+</form>
+
+<div id="mec-view" hidden>
+<div class="in" id="calc">
+<div>
+<section><h2>Pacotes full</h2><div class="packs" id="packs"></div></section>
+<section><h2>Mecânica</h2><div id="mec"></div></section>
+<section><h2>Blindagem</h2><div id="bli"></div></section>
+<div class="duo gap">
+<section><h2>Carroçaria</h2><div id="car"></div></section>
+<div><section><h2>Visual</h2><div id="vis"></div></section>
+<section><h2>Luzes e extras</h2><div id="luz"></div></section></div>
+</div>
+<section class="gap"><h2>Nitro</h2><div class="duo">
+<div><button type="button" class="row" id="kit"><span>Kit de nitro</span></button><div class="nit"><label for="kitP">Preço do kit <output id="kitO"></output></label><input type="range" id="kitP"></div></div>
+<div class="nit"><div class="step"><span>Botijas de nitro</span><div><button type="button" id="botMenos" aria-label="Menos uma botija">−</button><output id="botQ">0</output><button type="button" id="botMais" aria-label="Mais uma botija">+</button></div></div>
+<label for="botP">Preço por botija <output id="botO"></output></label><input type="range" id="botP"></div>
+</div></section>
+<section><h2>Os meus serviços</h2><p class="filter"><span>Este mês: <b id="mtot"></b></span></p><div id="mjobs"></div></section>
+</div>
+<aside id="orcamento">
+<h2>Orçamento</h2>
+<label class="field">Cliente ou matrícula<input id="cli" maxlength="60" autocomplete="off"></label>
+<table><tbody id="lines"></tbody></table>
+<label class="field">Desconto (%)<input id="desc" type="number" inputmode="numeric" min="0" max="100" step="1"></label>
+<div class="foot"><p class="total">Total <output id="tot"></output></p>
+<p id="save"></p>
+<button type="button" class="go" id="reg">Registar serviço</button>
+<div class="act"><button type="button" id="copy">Copiar</button><button type="button" id="clear">Limpar</button></div>
+<p class="msg" id="msg" role="status"></p></div>
+<textarea id="txt" hidden readonly aria-label="Texto do orçamento"></textarea>
+</aside>
+</div>
+<div id="bar"><output id="tot2"></output><a href="#orcamento">Ver orçamento</a></div>
+</div>
+
+<div class="in" id="admin" hidden>
+<div class="big"><div><p>Total da oficina</p><output id="otot"></output><span id="on"></span></div>
+<div class="per" id="per" role="group" aria-label="Período"></div></div>
+<p class="msg" id="amsg" role="status"></p>
+<section><h2>Mecânicos</h2><div id="mechs"></div></section>
+<section><h2>Criar mecânico</h2>
+<form id="novo" autocomplete="off">
+<label>Nome<input id="nn" maxlength="40" required></label>
+<label>Utilizador<input id="nu" maxlength="30" autocapitalize="none" required></label>
+<label>Password<input id="np" minlength="8" maxlength="200" autocapitalize="none" autocomplete="off" required></label>
+<button class="go">Criar conta</button>
+</form></section>
+<section><h2>Serviços registados</h2>
+<div class="filter"><label for="fmech">Mecânico</label><select id="fmech"></select></div>
+<div id="ajobs"></div><button type="button" class="btn gap" id="more" hidden>Ver mais</button></section>
+</div>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,160 @@
+import pg from "pg";
+import {randomBytes,scrypt,timingSafeEqual,createHash} from "node:crypto";
+import {promisify} from "node:util";
+import {calc,clean} from "../public/calc.js";
+
+pg.types.setTypeParser(20,Number); // bigint
+const {DATABASE_URL,POSTGRES_URL,ADMIN_USER="",ADMIN_PASSWORD=""}=process.env;
+const url=DATABASE_URL||POSTGRES_URL;
+const pool=url&&new pg.Pool({connectionString:url,max:3,idleTimeoutMillis:5000,connectionTimeoutMillis:10000});
+if(pool)pool.on("error",e=>console.error("db",e.message));
+const q=async(t,v)=>(await pool.query(t,v)).rows;
+
+const SCHEMA=`begin;
+select pg_advisory_xact_lock(727274);
+create table if not exists mechanics(id serial primary key,name text not null,username text not null unique,pass text not null,active boolean not null default true,created_at timestamptz not null default now());
+create table if not exists sessions(token text primary key,mechanic_id int references mechanics(id) on delete cascade,admin_fp text,expires_at timestamptz not null);
+create table if not exists jobs(id serial primary key,ref uuid not null unique,mechanic_id int not null references mechanics(id),client text not null,lines jsonb not null,discount int not null,off bigint not null,total bigint not null,created_at timestamptz not null default now());
+create index if not exists jobs_mech on jobs(mechanic_id,created_at);
+create table if not exists attempts(key text not null,at timestamptz not null default now());
+create index if not exists attempts_key on attempts(key,at);
+commit;`;
+let ready;
+const init=()=>ready??=pool.query(SCHEMA).catch(e=>{ready=null;throw e});
+
+const sha=s=>createHash("sha256").update(s).digest("hex");
+const same=(a,b)=>timingSafeEqual(Buffer.from(sha(a)),Buffer.from(sha(b)));
+const kdf=promisify(scrypt);
+const hash=async p=>{const salt=randomBytes(16).toString("hex");return salt+":"+(await kdf(p,salt,32)).toString("hex")};
+const check=async(p,h)=>{const[salt,k]=h.split(":");return timingSafeEqual(await kdf(p,salt,32),Buffer.from(k,"hex"))};
+const DUMMY="00:"+"00".repeat(32);
+// Mudar a password do admin na Vercel termina as sessões antigas do admin.
+const adminFp=()=>sha("admin\0"+ADMIN_USER+"\0"+ADMIN_PASSWORD);
+
+class Err extends Error{constructor(code,msg){super(msg);this.code=code}}
+const COOKIE="__Host-bennys",DAYS=30;
+const cookie=(v,age)=>`${COOKIE}=${v}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
+const token=req=>(req.headers.cookie||"").match(/(?:^|;\s*)__Host-bennys=([a-f0-9]{64})/)?.[1];
+
+async function who(req){
+  const t=token(req);
+  if(!t)return null;
+  const[r]=await q("select s.admin_fp,m.id,m.name,m.active from sessions s left join mechanics m on m.id=s.mechanic_id where s.token=$1 and s.expires_at>now()",[sha(t)]);
+  if(!r)return null;
+  if(r.admin_fp)return r.admin_fp===adminFp()?{role:"admin",name:ADMIN_USER}:null;
+  return r.active?{role:"mec",id:r.id,name:r.name}:null;
+}
+const str=(v,max)=>typeof v==="string"?v.trim().slice(0,max):"";
+const id=v=>{const n=Number(v);if(!Number.isInteger(n)||n<1||n>2147483647)throw new Err(400,"Pedido inválido.");return n};
+const date=v=>{if(!v)return null;const d=new Date(v);if(isNaN(d))throw new Err(400,"Data inválida.");return d};
+const password=v=>{if(typeof v!=="string"||v.length<8||v.length>200)throw new Err(400,"A password tem de ter pelo menos 8 caracteres.");return v};
+const username=v=>{const u=str(v,40).toLowerCase();if(!/^[a-z0-9._-]{3,30}$/.test(u))throw new Err(400,"O utilizador tem de ter 3 a 30 letras sem acentos, números, ponto, - ou _.");if(u===ADMIN_USER.trim().toLowerCase())throw new Err(409,"Esse utilizador já existe.");return u};
+
+const JOB="j.id,j.client,j.lines,j.discount,j.off,j.total,j.created_at";
+const R={
+  async "GET me"(c){return{me:c.me&&{role:c.me.role,name:c.me.name}}},
+  async "POST login"({b,req,res}){
+    if(!ADMIN_USER.trim()||ADMIN_PASSWORD.length<8)throw new Err(503,"Falta configurar ADMIN_USER e ADMIN_PASSWORD (mínimo 8 caracteres) na Vercel.");
+    const u=str(b.user,40).toLowerCase(),p=typeof b.pass==="string"?b.pass.slice(0,200):"";
+    const ip=String(req.headers["x-real-ip"]||req.socket?.remoteAddress||"");
+    const keys=["i:"+ip,"u:"+ip+":"+u];
+    await q("delete from attempts where at<now()-interval '15 minutes'");
+    await q("delete from sessions where expires_at<now()");
+    // Conta a tentativa antes de verificar, para pedidos em paralelo não passarem o limite.
+    await q("insert into attempts(key) select unnest($1::text[])",[keys]);
+    const n=await q("select key,count(*)::int n from attempts where key=any($1) group by key",[keys]);
+    if(n.some(x=>x.n>(x.key===keys[0]?40:8)))throw new Err(429,"Demasiadas tentativas. Espera 15 minutos.");
+    let mech=null,ok;
+    if(u===ADMIN_USER.trim().toLowerCase())ok=same(p,ADMIN_PASSWORD);
+    else{
+      [mech]=await q("select id,name,pass,active from mechanics where username=$1",[u]);
+      ok=await check(p,mech?.pass||DUMMY)&&!!mech?.active;
+    }
+    if(!ok)throw new Err(401,"Utilizador ou password errados.");
+    await q("delete from attempts where key=$1",[keys[1]]);
+    const t=randomBytes(32).toString("hex");
+    await q("insert into sessions(token,mechanic_id,admin_fp,expires_at) values($1,$2,$3,now()+make_interval(days=>$4))",[sha(t),mech?mech.id:null,mech?null:adminFp(),DAYS]);
+    res.setHeader("Set-Cookie",cookie(t,DAYS*86400));
+    return{me:mech?{role:"mec",name:mech.name}:{role:"admin",name:ADMIN_USER}};
+  },
+  async "POST logout"({req,res}){
+    const t=token(req);
+    if(t)await q("delete from sessions where token=$1",[sha(t)]);
+    res.setHeader("Set-Cookie",cookie("",0));
+    return{};
+  },
+  // Mecânico
+  async "POST job"({me,b}){
+    if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(b.ref))throw new Err(400,"Pedido inválido.");
+    const s=clean(b.s),c=calc(s);
+    if(!c.lines.length)throw new Err(400,"Escolhe pelo menos uma peça.");
+    if(c.total!==b.total)throw new Err(409,"Os preços mudaram. Atualiza a página e confirma o total.");
+    await q("insert into jobs(ref,mechanic_id,client,lines,discount,off,total) values($1,$2,$3,$4,$5,$6,$7) on conflict(ref) do nothing",
+      [b.ref,me.id,s.cli.trim(),JSON.stringify(c.lines.map(l=>[l[0],l[1]])),s.desc,c.off,c.total]);
+    return{total:c.total};
+  },
+  async "GET mine"({me,p}){
+    const[t]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total from jobs where mechanic_id=$1 and created_at>=coalesce($2::timestamptz,'-infinity')",[me.id,date(p.get("from"))]);
+    return{...t,jobs:await q(`select ${JOB} from jobs j where mechanic_id=$1 order by j.id desc limit 20`,[me.id])};
+  },
+  // Admin
+  async "GET overview"({p}){
+    return{mechanics:await q("select m.id,m.name,m.username,m.active,count(j.id)::int n,coalesce(sum(j.total),0)::bigint total from mechanics m left join jobs j on j.mechanic_id=m.id and j.created_at>=coalesce($1::timestamptz,'-infinity') group by m.id order by total desc,m.name",[date(p.get("from"))])};
+  },
+  async "GET jobs"({p}){
+    const m=p.get("mech"),bf=p.get("before");
+    const jobs=await q(`select ${JOB},m.name mechanic from jobs j join mechanics m on m.id=j.mechanic_id where j.created_at>=coalesce($1::timestamptz,'-infinity') and ($2::int is null or m.id=$2) and ($3::int is null or j.id<$3) order by j.id desc limit 51`,
+      [date(p.get("from")),m?id(m):null,bf?id(bf):null]);
+    return{jobs:jobs.slice(0,50),more:jobs.length>50};
+  },
+  async "POST mechanic"({b}){
+    const name=str(b.name,40);
+    if(!name)throw new Err(400,"Escreve o nome do mecânico.");
+    const u=username(b.user),h=await hash(password(b.pass));
+    const r=await q("insert into mechanics(name,username,pass) values($1,$2,$3) on conflict(username) do nothing returning id",[name,u,h]);
+    if(!r.length)throw new Err(409,"Esse utilizador já existe.");
+    return{};
+  },
+  async "POST password"({b}){
+    const h=await hash(password(b.pass)),m=id(b.id);
+    if(!(await q("update mechanics set pass=$2 where id=$1 returning id",[m,h])).length)throw new Err(404,"Mecânico não encontrado.");
+    await q("delete from sessions where mechanic_id=$1",[m]);
+    return{};
+  },
+  async "POST active"({b}){
+    const m=id(b.id);
+    if(!(await q("update mechanics set active=$2 where id=$1 returning id",[m,b.active===true])).length)throw new Err(404,"Mecânico não encontrado.");
+    if(b.active!==true)await q("delete from sessions where mechanic_id=$1",[m]);
+    return{};
+  },
+  async "POST deljob"({b}){await q("delete from jobs where id=$1",[id(b.id)]);return{}}
+};
+const NEED={"GET me":null,"POST login":null,"POST logout":null,"POST job":"mec","GET mine":"mec"}; // o resto é só admin
+
+export default async function handler(req,res){
+  let code=200,out;
+  try{
+    if(!pool)throw new Err(503,"Falta ligar a base de dados na Vercel.");
+    const p=new URL(req.url,"http://x").searchParams,key=req.method+" "+p.get("r");
+    if(!Object.hasOwn(R,key))throw new Err(404,"Não existe.");
+    let b={};
+    if(req.method==="POST"){
+      // Exigir JSON impede formulários de outros sites.
+      if(!/^application\/json/i.test(req.headers["content-type"]||""))throw new Err(415,"Pedido inválido.");
+      try{b=req.body}catch{throw new Err(400,"Pedido inválido.")}
+      if(!b||typeof b!=="object")b={};
+    }
+    await init();
+    const need=key in NEED?NEED[key]:"admin",me=await who(req);
+    if(need&&!me)throw new Err(401,"A sessão terminou. Entra outra vez.");
+    if(need&&me.role!==need)throw new Err(403,"Sem permissão.");
+    out=await R[key]({req,res,p,b,me});
+  }catch(e){
+    if(e instanceof Err){code=e.code;out={error:e.message}}
+    else{console.error(e);code=500;out={error:"Erro no servidor. Tenta outra vez."}}
+  }
+  res.statusCode=code;
+  res.setHeader("Content-Type","application/json; charset=utf-8");
+  res.setHeader("Cache-Control","no-store");
+  res.end(JSON.stringify(out));
+}
