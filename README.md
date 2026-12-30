@@ -3,7 +3,7 @@
 Calculadora da oficina com contas de mecânico e painel de admin.
 
 - **Mecânico**: entra, escolhe as peças e carrega em "Registar serviço".
-- **Admin**: também tem a calculadora. Cria mecânicos, vê o total de cada um, o total da oficina e todos os serviços.
+- **Admin**: também tem a calculadora. Cria e elimina mecânicos, vê o total de cada um, o total da oficina e todos os serviços.
 
 ## Pôr online na Vercel
 

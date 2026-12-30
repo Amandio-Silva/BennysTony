@@ -13,6 +13,7 @@ const q=async(t,v)=>(await pool.query(t,v)).rows;
 const SCHEMA=`begin;
 select pg_advisory_xact_lock(727274);
 create table if not exists mechanics(id serial primary key,name text not null,username text not null unique,pass text not null,active boolean not null default true,created_at timestamptz not null default now());
+alter table mechanics add column if not exists deleted boolean not null default false;
 create table if not exists sessions(token text primary key,mechanic_id int references mechanics(id) on delete cascade,admin_fp text,expires_at timestamptz not null);
 create table if not exists jobs(id serial primary key,ref uuid not null unique,mechanic_id int references mechanics(id),lines jsonb not null,total bigint not null,created_at timestamptz not null default now());
 alter table jobs alter column mechanic_id drop not null,drop column if exists client,drop column if exists discount,drop column if exists off; -- vazio = serviço feito pelo admin
@@ -102,7 +103,7 @@ const R={
   async "GET overview"({p}){
     const from=date(p.get("from"));
     const[admin]=await q("select count(*)::int n,coalesce(sum(total),0)::bigint total from jobs where mechanic_id is null and created_at>=coalesce($1::timestamptz,'-infinity')",[from]);
-    return{admin,mechanics:await q("select m.id,m.name,m.username,m.active,count(j.id)::int n,coalesce(sum(j.total),0)::bigint total from mechanics m left join jobs j on j.mechanic_id=m.id and j.created_at>=coalesce($1::timestamptz,'-infinity') group by m.id order by total desc,m.name",[from])};
+    return{admin,mechanics:await q("select m.id,m.name,m.username,m.active,m.deleted,count(j.id)::int n,coalesce(sum(j.total),0)::bigint total from mechanics m left join jobs j on j.mechanic_id=m.id and j.created_at>=coalesce($1::timestamptz,'-infinity') group by m.id having not m.deleted or count(j.id)>0 order by total desc,m.name",[from])};
   },
   async "GET jobs"({p}){
     const m=p.get("mech"),bf=p.get("before");
@@ -120,14 +121,21 @@ const R={
   },
   async "POST password"({b}){
     const h=await hash(password(b.pass)),m=id(b.id);
-    if(!(await q("update mechanics set pass=$2 where id=$1 returning id",[m,h])).length)throw new Err(404,"Mecânico não encontrado.");
+    if(!(await q("update mechanics set pass=$2 where id=$1 and not deleted returning id",[m,h])).length)throw new Err(404,"Mecânico não encontrado.");
     await q("delete from sessions where mechanic_id=$1",[m]);
     return{};
   },
   async "POST active"({b}){
     const m=id(b.id);
-    if(!(await q("update mechanics set active=$2 where id=$1 returning id",[m,b.active===true])).length)throw new Err(404,"Mecânico não encontrado.");
+    if(!(await q("update mechanics set active=$2 where id=$1 and not deleted returning id",[m,b.active===true])).length)throw new Err(404,"Mecânico não encontrado.");
     if(b.active!==true)await q("delete from sessions where mechanic_id=$1",[m]);
+    return{};
+  },
+  // A conta desaparece e o utilizador fica livre; o nome e os serviços ficam para os totais baterem certo.
+  async "POST delmech"({b}){
+    const m=id(b.id);
+    if(!(await q("update mechanics set deleted=true,active=false,username='#'||id,pass=$2 where id=$1 and not deleted returning id",[m,DUMMY])).length)throw new Err(404,"Mecânico não encontrado.");
+    await q("delete from sessions where mechanic_id=$1",[m]);
     return{};
   },
   async "POST deljob"({b}){await q("delete from jobs where id=$1",[id(b.id)]);return{}}

@@ -141,6 +141,7 @@ async function refresh(keep){
     if(ad.n)$("mechs").append(mechRow({name:"Admin",username:"serviços feitos na conta admin",active:true,...ad},max));
     $("fmech").replaceChildren(el("option",{value:"",textContent:"Todos"}),el("option",{value:"0",textContent:"Admin"}),...ms.map(m=>el("option",{value:m.id,textContent:m.name})));
     $("fmech").value=f;
+    if($("fmech").value!==f){$("fmech").value="";return refresh(keep)}
     $("ajobs").replaceChildren();jobs(j);
   }catch(x){if(my===run)say(x.message)}
 }
@@ -160,10 +161,11 @@ function mechRow(m,max){
       ops.replaceChildren(i,el("button",{type:"button",className:"btn",textContent:"Guardar",onclick:()=>act("password",{id:m.id,pass:i.value},"Password de "+m.name+" alterada.")}),el("button",{type:"button",className:"btn",textContent:"Cancelar",onclick:menu}));
       i.focus();
     }}),
-    el("button",{type:"button",className:"btn",textContent:m.active?"Desativar":"Ativar",onclick:()=>act("active",{id:m.id,active:!m.active},m.name+(m.active?" já não consegue entrar.":" já pode entrar."))}));
-  if(m.id)menu();
+    el("button",{type:"button",className:"btn",textContent:m.active?"Desativar":"Ativar",onclick:()=>act("active",{id:m.id,active:!m.active},m.name+(m.active?" já não consegue entrar.":" já pode entrar."))}),
+    el("button",{type:"button",className:"btn",textContent:"Eliminar",onclick:()=>{if(confirm(`Eliminar a conta de ${m.name}? Não dá para recuperar. Os serviços que já registou continuam no total da oficina.`))act("delmech",{id:m.id},"Conta de "+m.name+" eliminada.")}}));
+  if(m.id&&!m.deleted)menu();
   return el("div",{className:"mech"+(m.active?"":" off")},el("b",{textContent:m.name}),el("b",{className:"v",textContent:money(m.total)}),
-    el("small",{textContent:m.username+(m.active?"":" · desativado")}),el("small",{className:"n",textContent:plural(m.n)}),el("div",{className:"tr"},bar),ops);
+    el("small",{textContent:m.deleted?"conta eliminada":m.username+(m.active?"":" · desativado")}),el("small",{className:"n",textContent:plural(m.n)}),el("div",{className:"tr"},bar),ops);
 }
 $("fmech").onchange=()=>refresh();
 $("more").onclick=async()=>{
